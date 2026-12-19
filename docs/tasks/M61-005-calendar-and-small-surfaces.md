@@ -2,9 +2,9 @@
 id: M61-005
 title: Calendar, reminders and every remaining small surface
 phase: M61
-status: todo
+status: doing
 depends_on: [M59-001]
-branch: ""
+branch: task/M61-005-calendar-and-small-surfaces
 ---
 
 ## Goal
