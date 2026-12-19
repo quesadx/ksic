@@ -189,7 +189,12 @@ fn typing_frame_cost(cx: &mut TestAppContext) {
             for _ in 0..3 {
                 window.render_frame(cx);
             }
-            for _ in 0..11 {
+            // `KSIC_BENCH_KEYS=31` types more, so two callgrind runs diff to one keystroke.
+            let keys: usize = std::env::var("KSIC_BENCH_KEYS")
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(11);
+            for _ in 0..keys {
                 // The whole keystroke: the edit and the events it sets off (word count,
                 // dirty flag), then the frame. One character in the middle of the note, at
                 // a line end so the edit stays in prose.

@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 25 is the
+Append-only record of measured performance work, the newest runs first (Run 26 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,181 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 26 - 2026-12-19 (task M61-002): the daily-use paths, three parts
+
+Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U (12 threads), 14 GB, NVMe ext4, Rust 1.100.0, `gpui-kit` 0.13.0.
+Release, LTO off and 16 codegen units for the probes (`CARGO_PROFILE_RELEASE_LTO=off
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`), `MALLOC_ARENA_MAX=1`. The host had a desktop Electron GPU process
+running during part of the day, which moved a start-time reading from 37 to 45 ms; the start check below is
+an A/B of two binaries run alternately for that reason. Method per part, the commands, and what was kept:
+
+### Part 1: editor (open, keystroke, scroll, memory, 20 KB to 10 MB)
+
+Probes already in the tree (`shell/tests/open_perf.rs`), two fixtures (`KSIC_BENCH_UNIQUE=1` numbers every
+block, like a real note); `KSIC_BENCH_KEYS=N` is new (types N characters, so two callgrind runs diff to one
+keystroke):
+
+```
+KSIC_BENCH_SIZES=20000,200000,1000000,10000000 cargo test --release -p app-ui --lib typing_frame_cost -- --ignored --nocapture --test-threads=1
+KSIC_BENCH_SIZES=... cargo test --release -p app-ui --lib open_note_cost   -- --ignored --nocapture --test-threads=1
+KSIC_BENCH_SIZES=... cargo test --release -p app-ui --lib open_note_memory -- --ignored --nocapture --test-threads=1
+```
+
+| Mixed-Markdown note | 20 KB | 200 KB | 1 MB | 10 MB |
+|---|---:|---:|---:|---:|
+| Keystroke (edit and frame), repeated / unique lines | 1.5 / 1.5 ms | 6.4 / 6.6 ms | 30.7 / 33.0 ms | 297 / 330 ms |
+| Load and editor, repeated / unique | 4.1 / 5.8 ms | 9.9 / 26.9 ms | 35 / 117 ms | 342 ms / 1.16 s |
+| First frame, repeated / unique | 1.4 / 1.5 ms | 5.5 / 6.8 ms | 26.6 / 33.4 ms | 329 / 422 ms |
+| Steady frame, repeated / unique | 0.97 / 0.95 ms | 1.8 / 1.9 ms | 7.4 / 6.8 ms | 70 / 60 ms |
+| Memory on open (`RssAnon`, MB = 1,000 KiB), repeated / unique | +1.1 / +1.6 | +7.1 / +10.7 | +30.9 / +47.4 | +307 / +490 |
+
+After the one change kept (below) the same probes read: keystroke 1.46 / 6.78 / 30.6 / 297 ms (repeated) and
+1.48 / 6.52 / 32.2 / 324 ms (unique), open, first and steady frames and memory within 2% of the table: **no
+measurable change, which is the result.** Every figure grows linearly with the row count (a 10 MB note is 10x
+a 1 MB one to within 10%), so there is no hot spot, only a per-row cost: a 200 KB note (the size of a long
+note) keystrokes in 6.4 ms and steady-frames in 1.8 ms, inside a frame.
+
+Where the keystroke goes (callgrind, difference of an 11 and a 41 keystroke run, 1 MB mixed note, 66,000
+rows; `perf` is blocked here by `perf_event_paranoid=2`): 269 M instructions a keystroke, `shape_for` 66% of
+the whole probe and `shape_document` 56% of it. Self cost is flat: the row loop 15%, `WordCount::new` 8%,
+memcpy 5.5%, `prepaint` 4%, then `trim` / `list_prefix` / `image_row` / `embed_line` / `content_direction_opt` /
+`contains_rtl` classification about 12% together and 55 functions below 2%. An open of a unique-line 1 MB
+note (profiled on the build that still had the two reverted guards) is 1.5 G instructions: ICU line breaking 5.6%, `prepaint` 4.8%, `shape_document` 4.8%, memcmp 4.2%,
+memcpy 3.8%, the line-layout cache 3.4%, the coalesce of shaped runs 3.1%, `scan_inline` 3%. Also flat.
+
+Kept: `WordCount::new` takes an ASCII path (one table lookup a byte): 0.76 -> 0.39 ms for 1 MB (a microbench,
+ignored, not kept), 1.3% of a 1 MB keystroke and 0.07 ms at 200 KB; the Unicode loop is unchanged and a test
+checks both against `split_whitespace().count()` on Unicode spaces. Instruction share is not time: callgrind
+put this function at 8% of a keystroke, the microbench puts it at 1.3% of the wall time.
+
+Tried and rejected (reverted, `vendor/zorite-editor` is unchanged, so `PATCH.md` is too):
+
+| Idea | Result | Why not |
+|---|---|---|
+| `line.contains("![")` before `image_row`, `contains("![[")` before both `embed_line` calls | A first wall run read -6 to -7% (30.7 -> 28.5 ms at 1 MB). Callgrind per keystroke: 268.6 M before, 273.0 M after | The guard costs what it skips (`is_contained_in` +11.7 M, memcmp +9 M, against `trim_matches` -9.3 M and `starts_with` -5 M). The wall gain was run noise (+-2 ms between identical runs here) |
+
+Open: the cost is `shape_document` and `prepaint` visiting every row on every frame, in a 1,000-line loop
+whose per-row result depends on fence, alert, list-number and table state. A reuse of the previous frame's
+per-row results with an exact guard, on top of the sparse channels of M61-017, is the one lever that scales:
+[M61-020](tasks/M61-020-incremental-shaping.md) (with the profile above), after
+[M61-017](tasks/M61-017-large-note-dense-channels.md). Run 13 judged it too risky for one session; this
+session did not change that.
+
+### Part 2: vault index and search at 5,000 and 50,000 notes
+
+New ignored probe `app-core/tests/index_bench.rs` (a deterministic generated vault, 22 MB / 229 MB, about
+4.5 KB a note in folders of 100, frontmatter, tags, wikilinks, headings, planted words):
+
+```
+KSIC_BENCH_NOTES=5000,50000 KSIC_BENCH_RUNS=5 cargo test --release -p app-core --test index_bench -- --ignored --nocapture
+```
+
+| Stage | 5,000 before | 5,000 after | 50,000 before | 50,000 after |
+|---|---:|---:|---:|---:|
+| First index (`rebuild`), median of 3 | 7.1 s (7.1-10.5) | **4.0 s (3.8-4.9)** | 97 s | **67 s** |
+| Rescan on an empty db (what the app runs) | 9.8 / 6.1 s | 4.8 / 4.5 s | 92.9 s | **54.0 s** |
+| `rescan`, nothing changed (every start, in the watcher thread) | 22.1 / 20.6 ms | **16.0 / 15.2 ms** | 226 ms | **162 ms** |
+| `sync_paths`, one note (every save, in the watcher thread) | 6.2 / 6.1 ms | **3.3 / 3.3 ms** | 67 ms | **34 ms** |
+| Walk (`list_entries`) | 3.3 ms | 3.3 ms | 33.8 ms | 34.3 ms |
+| Open the existing index / `note_paths` | 0.13 / 0.55 ms | same | 0.11 / 5.4 ms | same |
+| Search, common word / rare word | 2.2 / 1.2 ms | 2.2 / 1.2 ms | 8.6 / 2.5 ms | 8.5 / 2.6 ms |
+| Search, two words (substring path) | 19.9 ms | 19.2 ms | 101 ms | 102 ms |
+| Search, substring | 4.3 ms | 4.2 ms | 15.4 ms | 15.7 ms |
+| `Resolver::new` (every wikilink click, UI thread) | not measured | 0.86 ms | not measured | 14.6 ms |
+
+The 5,000 columns are two alternated runs of the old and the new `index.rs` (A/B/A/B; the first index swings
+with the disk, 3.1-4.9 s on identical code, so a fixed order would mislead); 50,000 is one run each, on the
+committed code. Database 123 MB / 1.23 GB, unchanged (no schema change). Search, the walk and the open are
+unchanged code and unchanged numbers, as they should be.
+
+Cause of the first index (timing marks around each statement of `insert_note`, not kept): of 5.8 s for 5,000
+notes, **3.7 s was one statement**: `INSERT OR REPLACE INTO frontmatter`, 740 us a note for three tiny rows
+(plain `INSERT` or an upsert: 5 us). SQLite's REPLACE path with `foreign_keys = ON` is the cost. It is now
+`INSERT ... ON CONFLICT (note_id, key) DO UPDATE`, which keeps REPLACE's meaning for a duplicate key. What is
+left of the 4 s: the two FTS5 inserts about 2 s (the trigram table 1.6 s of it), parse and the other tables
+0.5 s, and the commit (a 120 MB WAL checkpoint: 0.1-4.7 s, the disk's state). Also kept:
+
+- `Index::apply` builds its `Resolver` on the first note it actually indexes (a pass that changes nothing,
+  every start, never builds it), reads every indexed row in one query for a whole-vault pass of more than 64
+  paths instead of one lookup a note (the hash is read only for a note whose stat changed), and `Resolver`
+  is a `HashMap` (it is only looked up). `rescan` and `sync_paths` test membership with a binary search on the
+  sorted note list instead of building a `BTreeSet`, and `sync_paths` asks the database about a missing path
+  instead of loading every indexed path. Tests: `index_rescan_of_many_notes_uses_the_bulk_rows_and_diffs_the_same`
+  (above the threshold: first index, edit, add, delete, backlinks, settled rescan) and
+  `search_returns_a_snippet_for_each_hit_in_rank_order`; the 64 existing `app-core` tests pass.
+
+Tried and rejected, with the number (all on the 5,000-note fixture, FTS inserts only, `fts_experiments`, not
+kept): committing every 500 notes: inserts 2.0 -> 6.2 s (each commit flushes an FTS5 segment that later
+merges); `cache_size` 64 MB 1.8 s, `synchronous = OFF` 2.0 s, `journal_mode = OFF` 1.9 s (inserts do not move;
+the commit varies 0.1-4.7 s between identical runs); `columnsize = 0` on both tables 2.0 s; `detail = column`
+on the trigram table 1.3 s (a third faster) but FTS5 needs `detail = full` for the phrase queries a substring
+of four or more characters becomes: unverified, listed in M61-022. **Two-phase search** (rank without
+`snippet()`, then `snippet()` for the 50 winners with `MATCH ... AND rowid = ?`): in isolation a CTE form read
+5.8 ms against 10.4 ms for a planted substring, but the per-hit form that shipped to the bench was slower:
+substring 4.3 -> 14.5 ms, rare word 1.2 -> 2.5 ms, two words 19.9 -> 24.6 ms at 5,000 notes (each of 50
+statements re-evaluates the match); reverted, search code and numbers are the original. A `Resolver` cached on
+the vault view would remove the 14.6 ms of a wikilink click at 50,000 notes but would hold about 10 MB there:
+not done, under a frame.
+
+Filed: [M61-022](tasks/M61-022-first-index-at-50k.md): the first index of 50,000 notes is still 67 s, 2x worse
+than linear from 5,000 (one transaction, a 1.2 GB WAL, FTS5 merges); budget 40 s and search while it runs.
+The two-word and substring searches (100 ms and 15 ms at 50,000) are the trigram table's ranking over the
+matching rows; no change found that beats it.
+
+### Part 3: sidebar tree, tabs, windows
+
+New ignored probe `app-ui/src/shell/tests/tree_perf.rs` (vaults of 5,000 and 50,000 one-line notes in folders
+of 100, the real `Shell` under the headless test harness, release):
+
+```
+KSIC_BENCH_NOTES=5000,50000 cargo test --release -p app-ui --lib tree_scale_cost -- --ignored --nocapture --test-threads=1
+```
+
+| | 5,000 notes | 50,000 notes |
+|---|---:|---:|
+| `open_shell` and settle (walk, tree, first note; UI thread) | 11 ms | 53 ms |
+| First frame / steady frame | 1.0 / 0.94 ms | 1.0 / 0.93 ms |
+| Frame at a new scroll offset (5,050 / 50,500 rows) | 1.2 ms | 1.2 ms |
+| Fold or unfold a folder, with its frame | 1.9 ms | 10.5 ms |
+| `rebuild_tree` alone | 0.55 ms | 6.5 ms |
+| `reload_tree` (walk and rebuild; UI thread) | 3.8 ms | 41.8 ms |
+| `rank_paths` (quick switcher, every key) | 0.14-0.34 ms | 1.4-3.7 ms |
+| `RssAnon` after the first frames | +3.2 MB | +5.9 MB |
+| 30 tabs open: steady frame (one tab: 0.94 ms) | 2.2 ms | 2.3 ms |
+| Switch a tab among 30, with its frame | 2.3 ms | 2.2 ms |
+| `save_workspace` call on the UI thread (the write is background) | 1.6 us | 1.0 us |
+| `RssAnon` with the 30 tabs open | +4.7 MB | +4.2 MB |
+
+The tree is already virtual (M44, M8-009): a frame is 1 ms whether it holds 5,000 or 50,500 rows, and the
+workspace save, which M49 moved off the thread, costs a microsecond. Nothing in this part is over a 60 Hz
+frame except what runs the vault walk on the UI thread (`reload_tree` 41.8 ms and the shell open 53 ms at
+50,000 notes) and, marginally, a folder toggle (10.5 ms); the quick switcher's rank is 3.7 ms. 30 open tabs
+more than double every frame (1.3 ms more) and hold up to 150 KB each (4.2-4.7 MB for 30).
+
+Not changed, and why: the walk's 34 ms at 50,000 is 0.7 us an entry of `read_dir` and `file_type` (already
+one walk); moving it needs the callers that read the lists right after (`create_note`, `rename_entry`) to
+patch the lists first, which is a behaviour change worth its own task with tests:
+[M61-021](tasks/M61-021-vault-walk-off-the-ui-thread.md) (also the folder-toggle splice). The strip builds every tab each frame (50 us
+a tab: label, aria text, drag payload, listeners, a close button with a tooltip) and `next_plan` searches
+the previous plan per tab: [M61-023](tasks/M61-023-many-open-tabs.md). **M50-002** (the tear-off and swap
+motion of a split tab) is a feature with its own GPUI clock tests, not a measurement, and was **not started**;
+it stays `todo`.
+
+One code change in this part: `TreeRows::len` (the probe reads the row count).
+
+### Idle and start re-check
+
+An A/B of the `main` binary (5ac2d80) and this branch, both fat-LTO, `KSIC_BIN` through `scripts/perf.sh 5`,
+six rounds alternating the order: launch to first frame **36.0 ms** (main) against **36.8 ms** (here)
+(medians of 5, every round: main 36, here 36-37; one 67 ms outlier run on this branch), a difference of
+0.8 ms (2%), at the edge of noise, `RssAnon` 9.3 MB both, CPU in the first 6 s 50 ms both, threads 21, idle
+wake-ups 6 a second both. The first run of this branch read 47, then 45 and 44 ms: the same binary read 37 ms
+once the desktop's Electron GPU process had calmed down, so the 44-47 ms was host load, not code. No start-path
+code changed (the rescan runs in the watcher thread after the first frame).
+
+Commands: the three probes above; `scripts/perf.sh 5` and `KSIC_BIN=<binary> scripts/perf.sh 5` for the check;
+`nix develop -c ./scripts/check.sh`.
 
 ## Run 25 - 2026-12-19 (task M61-009): a large note's first frame measures, it does not keep
 

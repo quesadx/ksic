@@ -3,7 +3,7 @@
 ## Where we are
 
 **0.1.4-preview is released** ([M57-001](tasks/M57-001-release-0.1.4.md)): 375 themes and
-the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24) and M61-009 cut a large note's memory by half (RAM.md Run 17). Ships
+the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26). Ships
 as a Nix build and a Flatpak ([M46-001](tasks/M46-001-release-packaging.md)).
 
 ksic is notes, a plain `.ics` calendar whose events link to notes, the Garden, drawings,
@@ -43,8 +43,12 @@ new `todo` task.
    [M61-019](tasks/M61-019-cpu-raster-prototype.md) (binary text order, driver-free renderer), and
    [D-0074](decisions/0074-trim-the-heap-after-large-notes.md) (`proposed`: one `unsafe` `malloc_trim`)
    waiting for the user.
-3. [M61-002](tasks/M61-002-daily-use-paths.md) — editor, vault index and search, tree, tabs
-   and windows (includes M50-002).
+3. [M61-002](tasks/M61-002-daily-use-paths.md) — **done, partly**: the first index is -50% (5,000 notes) / -30% (50,000:
+   67 s), a watcher batch -50%, a no-change rescan -28% (one `INSERT OR REPLACE` was 3.7 s of 5.8 s); the editor
+   (linear in the note, no hot spot) and search did not move, the tree and tabs are under a frame at 50,000 notes.
+   Left over: [M61-020](tasks/M61-020-incremental-shaping.md) (editor keystroke proportional to the edit),
+   [M61-021](tasks/M61-021-vault-walk-off-the-ui-thread.md), [M61-022](tasks/M61-022-first-index-at-50k.md),
+   [M61-023](tasks/M61-023-many-open-tabs.md); **M50-002 was not started** (still `todo`, see below).
 4. [M61-005](tasks/M61-005-calendar-and-small-surfaces.md) — calendar and reminders, then
    Home, math, dialogs, settings and themes.
 5. [M61-006](tasks/M61-006-garden-drawings-pdf.md) — Garden (takes over M37-011 and M37-013),
@@ -63,8 +67,8 @@ Then, in this order:
 Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
 [M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it),
 [M61-014](tasks/M61-014-editor-page-up-down.md) (Page Up/Down do nothing in the editor).
-[M37-011](tasks/M37-011-garden-canvas-view.md), [M37-013](tasks/M37-013-garden-arrange-relayout.md)
-and [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) move into M61-006 and M61-002.
+[M37-011](tasks/M37-011-garden-canvas-view.md) and [M37-013](tasks/M37-013-garden-arrange-relayout.md)
+move into M61-006. [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) was meant for M61-002 and is not done: it is a motion feature with its own clock tests, so it stays a `todo` of its own.
 
 Backlog, unscheduled (each needs a task file before work starts):
 

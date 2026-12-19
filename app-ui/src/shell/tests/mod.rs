@@ -483,5 +483,6 @@ mod split_windows;
 mod tab_model;
 mod tab_motion;
 mod themes;
+mod tree_perf;
 mod vault_tree;
 mod welcome;

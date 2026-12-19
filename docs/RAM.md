@@ -5,6 +5,29 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 18 - 2026-12-19 (task M61-002): what a big vault and many tabs hold, measured, not changed
+
+Same host as Run 17; release test profile, `MALLOC_ARENA_MAX=1`, headless `Shell` under the test harness.
+Probe (ignored, in the tree): `KSIC_BENCH_NOTES=5000,50000 cargo test --release -p app-ui --lib tree_scale_cost -- --ignored --nocapture --test-threads=1`
+(see PERFORMANCE.md Run 26 part 3). `RssAnon` is read after the first frames, then after 30 note tabs of
+one-line notes were opened, cycled and the workspace saved.
+
+| Vault | After the first frames (`RssAnon` added) | With 30 tabs open (added) |
+|---|---:|---:|
+| 5,000 notes (5,050 tree rows) | +3.2 MB | +4.7 MB |
+| 50,000 notes (50,500 tree rows) | +5.9 MB | +4.2 MB |
+
+The 50,000-note run follows the 5,000-note one in the same process, so its absolute numbers carry the first
+run's leftovers; the differences are what to read. A vault's lists and tree rows cost about 60 B a note
+(5.9 - 3.2 MB for 45,000 more notes; the rest is the shell, the first frame and one open note, about 3 MB),
+and a background note tab up to 150 KB (an `EditorState`, its rope, per-row caches and the saved text; not
+split further). No memory change was made in M61-002. The editor's rows did not move either: `open_note_memory` of a 1 MB note reads
++30,884 KiB (repeated lines) and +47,420 KiB (unique) before and after, 10 MB +306,952 / +489,912 KiB (run
+without Run 17's `GLIBC_TUNABLES`, so not comparable with its table). Not done: a hidden tab's caches and the tree's row
+strings are the two places to look, filed as [M61-023](tasks/M61-023-many-open-tabs.md) and
+[M61-021](tasks/M61-021-vault-walk-off-the-ui-thread.md). Idle is unchanged: `scripts/perf.sh 5` gives
+9.3 MB `RssAnon` for this branch and for `main`, 21 threads, 6 wake-ups a second.
+
 ## Run 17 - 2026-12-19 (task M61-009): a large note's first frame stops keeping every row
 
 Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U, RADV (Mesa 26.3.1, LLVM 21.1.8), Rust 1.100.0,

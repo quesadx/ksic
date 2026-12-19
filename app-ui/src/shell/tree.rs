@@ -297,6 +297,11 @@ impl TreeRows {
         Self { rows }
     }
 
+    /// Rows the list shows.
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Note indexes in the order the tree shows them.
     pub(super) fn visible_notes(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().filter_map(|row| match row {
@@ -532,7 +537,7 @@ impl Shell {
         }
 
         let shell = cx.entity();
-        let rows = self.tree.rows.len();
+        let rows = self.tree.len();
         let width = self.sidebar_width;
         let menu_target = self.tree_menu_target.clone();
         let scroll_handle = self.tree_scroll.0.borrow().base_handle.clone();

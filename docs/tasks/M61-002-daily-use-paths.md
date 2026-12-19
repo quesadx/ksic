@@ -2,7 +2,7 @@
 id: M61-002
 title: The daily-use paths: editor, vault index and search, tree, tabs and windows
 phase: M61
-status: doing
+status: done
 depends_on: [M59-001]
 branch: task/M61-002-daily-use-paths
 ---
@@ -65,19 +65,77 @@ Out: Features, behaviour, data formats and the non-negotiables do not change: no
 
 ## Acceptance criteria
 
-- [ ] For every part: before and after numbers in a PERFORMANCE.md run (host, versions, median of 5).
-- [ ] Every metric meets its budget, or the log says what was tried and why no more is possible (or points at the `proposed` ADR).
-- [ ] No other surface regresses beyond noise; start, idle `RssAnon`, idle CPU and wake-ups are re-checked.
-- [ ] Unfinished or newly found slow cases each have their own `todo` task.
-- [ ] `./scripts/check.sh` passes.
+- [x] For every part: before and after numbers in a PERFORMANCE.md run (host, versions, median of 5): Run 26
+      (part 1 and the editor rows of RAM.md Run 18; part 2 A/B/A/B at 5,000, one run each at 50,000; part 3 at 5,000 and 50,000).
+- [ ] Every metric meets its budget, or the log says what was tried and why no more is possible. **Partly.**
+      Part 2 beats today's number for the first index (about -50% at 5,000, -30% at 50,000), the empty-db rescan
+      (-45% at 50,000), the no-change rescan (-28%) and the watcher batch (-50%); search is unchanged (the one
+      idea tried was slower). Part 1 did not move (the one kept change is 1.3% of a 1 MB keystroke) and part 3
+      changed no behaviour; what is left is real and filed, not ruled impossible (M61-020 to M61-023).
+- [x] No other surface regresses beyond noise; start, idle `RssAnon`, idle CPU and wake-ups are re-checked
+      (A/B of `main` against this branch, fat LTO, six alternated rounds: 36.0 against 36.8 ms, 9.3 MB, 50 ms CPU, 6 wake-ups a second).
+- [x] Unfinished or newly found slow cases each have their own `todo` task: [M61-020](M61-020-incremental-shaping.md),
+      [M61-021](M61-021-vault-walk-off-the-ui-thread.md), [M61-022](M61-022-first-index-at-50k.md),
+      [M61-023](M61-023-many-open-tabs.md); **M50-002 was not started** and stays `todo`.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
 ```
-scripts/perf.sh 5
+nix develop -c ./scripts/perf.sh 5
+KSIC_BENCH_NOTES=5000,50000 cargo test --release -p app-core --test index_bench -- --ignored --nocapture
+KSIC_BENCH_SIZES=20000,200000,1000000,10000000 cargo test --release -p app-ui --lib typing_frame_cost -- --ignored --nocapture
+KSIC_BENCH_NOTES=5000,50000 cargo test --release -p app-ui --lib tree_scale_cost -- --ignored --nocapture --test-threads=1
 nix develop -c ./scripts/check.sh
 ```
 
 ## Log
 
+- 2026-12-19 agent: started on `task/M61-002-daily-use-paths`. Baselines first: the editor probes at 20 KB to
+  10 MB on both fixtures, a new `app-core/tests/index_bench.rs` (5,000 and 50,000 generated notes) and a new
+  `shell/tests/tree_perf.rs`. `perf` is blocked (`perf_event_paranoid=2`), so callgrind and timing marks.
+- 2026-12-19 agent: part 2. Timing marks inside `insert_note` found that `INSERT OR REPLACE INTO frontmatter`
+  was 3.7 s of a 5.8 s first index at 5,000 notes (740 us a note, foreign keys on). Replaced by an upsert.
+  Also a lazy `Resolver`, a one-query prefetch of the indexed rows for whole-vault passes, binary search
+  instead of sets in `rescan` and `sync_paths`.
+- 2026-12-19 agent: two-phase search (rank without `snippet()`, then snippet per winner) looked 2x better in
+  an isolated CTE experiment and was 3x slower in the bench (substring 4.3 -> 14.5 ms); reverted, numbers in Run 26.
+- 2026-12-19 agent: part 1. Callgrind of one keystroke: flat, no function over 15%. Two `contains` guards
+  read -7% on wall time and +1.6% on instructions; reverted as noise (`vendor/zorite-editor` unchanged, so its
+  `PATCH.md` is too). Kept `WordCount` ASCII path (0.76 -> 0.39 ms at 1 MB, measured with a microbench).
+  Instruction share overstated it 6x: callgrind said 8%, the wall time is 1.3%.
+- 2026-12-19 agent: part 3: the tree and the workspace save are already cheap; the UI-thread vault walk
+  (41.8 ms reload, 53 ms open at 50,000 notes) and the 30-tab frame (+1.3 ms) are filed. `scripts/perf.sh 5`
+  first read 47 ms for this branch (host load from the desktop's Electron GPU process); the A/B against a
+  build of `main` read 36.0 against 36.8 ms.
+- 2026-12-19 agent: `check.sh` first failed on formatting of the two new probe files and on the D-0058 file
+  seam (`std::fs` in the bench); fixed with `cargo fmt` and `app_core::fs`.
+
 ## Result
+
+**Part 2 shipped; parts 1 and 3 measured, with one 1.3% change and the rest filed.** PERFORMANCE.md Run 26,
+RAM.md Run 18.
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| First index, 5,000 notes (A/B, 2 runs each) | 10.5 / 7.1 s | 4.7 / 3.8 s | about -50% |
+| First index, 50,000 notes | 97 s | 67 s | -30% |
+| Rescan of an empty index, 50,000 | 92.9 s | 54.0 s | -42% |
+| No-change rescan (every start), 5,000 / 50,000 | 22 / 226 ms | 15-16 / 162 ms | -28% / -28% |
+| Watcher batch (`sync_paths`, every save), 5,000 / 50,000 | 6.2 / 67 ms | 3.3 / 34 ms | -47% / -49% |
+| Search (word, substring, two words) | 1.2-20 ms / 8.6-101 ms | unchanged | none |
+| 1 MB keystroke, steady frame, open (editor) | 30.7 / 7.4 / 35 ms | 30.6 / 7.4 / 36 ms | none |
+| Tree frame, 50,500 rows; 30-tab frame | 1.2 ms; 2.2 ms | unchanged | none |
+| Start / `RssAnon` / CPU 6 s / wake-ups (A/B vs `main`) | 36.0 ms / 9.3 MB / 50 ms / 6 | 36.8 ms / 9.3 MB / 50 ms / 6 | within noise |
+
+Files: `app-core/src/index.rs` (frontmatter upsert, lazy `Resolver` as a `HashMap`, bulk row read in `apply`,
+binary-search membership in `rescan` and `sync_paths`, two new tests), `app-ui/src/shell/mod.rs`
+(`WordCount` ASCII path), `app-ui/src/shell/tree.rs` (`TreeRows::len`), and three ignored probes:
+`app-core/tests/index_bench.rs`, `app-ui/src/shell/tests/tree_perf.rs`, `KSIC_BENCH_KEYS` in `open_perf.rs`.
+
+Budgets not met, honestly: the first index of 50,000 notes is still 67 s (2x worse than linear), the editor
+keystroke and frame grow linearly with the note (1 MB: 30 ms and 7 ms; 10 MB: 297 and 67 ms), and
+`reload_tree` blocks the UI thread for 42 ms at 50,000 notes. Each has a measured cause and a task. Tried and
+rejected with numbers are in Run 26: two-phase search, FTS pragmas, batched commits, the editor guards.
+**M50-002 was not started** (a motion feature, not a measurement); it is still `todo` and still listed in
+PLAN. No ADR was needed: every lever found is inside the current stack. Next: M61-005.

@@ -886,6 +886,31 @@ struct WordCount {
 impl WordCount {
     /// One pass for both counts (two passes cost 5 ms on a 1 MB note, per keystroke).
     fn new(text: &str) -> Self {
+        // ASCII text (almost all notes) is one table lookup per byte; anything else takes the
+        // char loop. Decoding every char cost 21 instructions a byte, 8% of a 1 MB keystroke.
+        if text.is_ascii() {
+            // Whitespace as `char::is_whitespace` sees it in ASCII: space and U+0009..=U+000D.
+            const SPACE: [bool; 256] = {
+                let mut table = [false; 256];
+                let mut byte = 9;
+                while byte <= 13 {
+                    table[byte] = true;
+                    byte += 1;
+                }
+                table[32] = true;
+                table
+            };
+            let (mut count, mut was_space) = (0, true);
+            for &byte in text.as_bytes() {
+                let space = SPACE[usize::from(byte)];
+                count += usize::from(was_space & !space);
+                was_space = space;
+            }
+            return Self {
+                count,
+                chars: text.len(),
+            };
+        }
         let (mut count, mut chars, mut in_word) = (0, 0, false);
         for c in text.chars() {
             chars += 1;
@@ -1184,6 +1209,9 @@ mod word_count_tests {
             "tab\tsep\u{a0}nbsp\u{2003}em\u{3000}ideo",
             "línea con acentos y ñ\r\nsegunda línea",
             "emoji 🙂 here",
+            "\u{b}vt\u{c}ff\r\ncr\u{85}nel\u{1680}ogham\u{2028}ls\u{2029}ps\u{202f}nnbsp\u{205f}mmsp",
+            "ends with multibyte ñ",
+            "ñ starts with multibyte",
         ] {
             let counted = WordCount::new(text);
             assert_eq!(counted.count, text.split_whitespace().count(), "{text:?}");
