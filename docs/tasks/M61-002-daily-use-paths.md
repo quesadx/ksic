@@ -2,9 +2,9 @@
 id: M61-002
 title: The daily-use paths: editor, vault index and search, tree, tabs and windows
 phase: M61
-status: todo
+status: doing
 depends_on: [M59-001]
-branch: ""
+branch: task/M61-002-daily-use-paths
 ---
 
 ## Goal
