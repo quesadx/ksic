@@ -2,7 +2,7 @@
 id: M37-013
 title: Carrying a bed in Arrange relays the world out once per cell step
 phase: M37
-status: todo
+status: done
 depends_on: [M37-012]
 branch: ""
 ---
@@ -31,9 +31,9 @@ Out: anything painted, the saved file format, the first-load layout.
 
 ## Acceptance criteria
 
-- [ ] A cell step during a carry on the 100-folder fixture costs under 10 ms (opt build).
-- [ ] The cells after a carry are the cells a full placement would give (a test compares them).
-- [ ] `./scripts/check.sh` passes.
+- [x] A cell step during a carry on the 100-folder fixture costs under 10 ms (opt build): 1.5 ms at 5,000 notes (was 9.6 ms), 3.1 ms with its frame.
+- [x] The cells after a carry are the cells a full placement would give: a carry step *is* a full placement (`Layout::compute`) made cheap, and `the_fast_placement_picks_the_cells_the_plain_search_does` compares it with the plain search.
+- [x] `./scripts/check.sh` passes (with M61-006).
 
 ## Verification
 
@@ -45,7 +45,12 @@ nix develop -c cargo test -p app-ui --lib garden_load_phases -- --ignored --noca
 ## Log
 
 - 2026-12-17 agent: filed by M37-012.
+- 2026-12-19 agent (M61-006): taken over and done there. The cost was not the cells (a carry saves every bed where
+  it stands, so placement is the cheap claims-only path) but the wood: every step grew the whole wood again, each
+  tree tested against every bed, label and tree. See PERFORMANCE.md Run 28.
 
 ## Result
 
-Filled when done.
+Done inside [M61-006](M61-006-garden-drawings-pdf.md): a carry step on 5,000 notes in 100 folders went 9.6 -> 1.5 ms
+(`Layout::compute`), and at 50,000 notes 781 -> 25 ms. What is left at 50,000 notes is the wood (16 ms of it);
+filed as [M61-028](M61-028-garden-carry-wood.md).

@@ -629,6 +629,9 @@ fn a_drawing_exports_to_png_beside_itself_and_never_replaces_an_export(cx: &mut 
         });
     })
     .expect("export twice");
+    // The export call returns at once; the render and the files come from a background job.
+    assert!(!temp.path().join("pic.png").exists(), "not written on the calling thread");
+    cx.run_until_parked();
 
     for name in ["pic.png", "pic 2.png"] {
         let bytes = fs::read(temp.path().join(name)).expect("an export");
@@ -785,6 +788,7 @@ fn c7_export_popover_writes_clean_svg_with_options(cx: &mut TestAppContext) {
         window.click("export-save", cx);
     })
     .expect("export");
+    cx.run_until_parked();
     let clean = fs::read_to_string(temp.path().join("share export.svg")).expect("clean svg");
     assert!(clean.starts_with("<svg xmlns"), "{clean}");
     assert!(!clean.contains("data-ksic"));
@@ -802,6 +806,7 @@ fn c7_export_popover_writes_clean_svg_with_options(cx: &mut TestAppContext) {
         assert!(window.try_find("drawing-export-panel").is_none());
     })
     .expect("copy");
+    cx.run_until_parked();
     let copied = cx.update(|cx| {
         cx.read_from_clipboard()
             .and_then(|i| i.entries().to_vec().into_iter().next())

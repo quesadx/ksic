@@ -187,17 +187,18 @@ impl DrawingTab {
     }
 
     fn set_loaded(&mut self, result: Result<NoteContent, VaultError>) {
-        self.body = match result {
-            Err(error) => DrawingBody::Error(error.to_string()),
-            Ok(content) => match app_draw::from_svg(&content.text) {
-                Ok(parsed) => DrawingBody::Open(Box::new(OpenDrawing::new(
-                    parsed.scene,
-                    content.hash,
-                    parsed.modified_elsewhere,
-                ))),
-                Err(ParseError::NotDrawing) => DrawingBody::Error(MESSAGE_NOT_OURS.to_owned()),
-                Err(error) => DrawingBody::Error(error.to_string()),
-            },
+        self.set_parsed(parse_drawing(result));
+    }
+
+    /// The editor is built here, on the UI thread, from a file already parsed.
+    fn set_parsed(&mut self, parsed: ParsedDrawing) {
+        self.body = match parsed {
+            Err(message) => DrawingBody::Error(message),
+            Ok((parsed, hash)) => DrawingBody::Open(Box::new(OpenDrawing::new(
+                parsed.scene,
+                hash,
+                parsed.modified_elsewhere,
+            ))),
         };
     }
 
@@ -246,6 +247,27 @@ fn png_at(renderer: &gpui_kit::SvgRenderer, svg: &str, scale: u8) -> Result<Vec<
         .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|error| error.to_string())?;
     Ok(out)
+}
+
+/// A drawing file read and parsed, or why it is not one. Parsing is most of opening a big
+/// board (127 ms for 50,000 shapes), so a tab opened from the tree does it off the UI thread.
+type ParsedDrawing = Result<(app_draw::Parsed, blake3::Hash), String>;
+
+fn parse_drawing(result: Result<NoteContent, VaultError>) -> ParsedDrawing {
+    let content = result.map_err(|error| error.to_string())?;
+    match app_draw::from_svg(&content.text) {
+        Ok(parsed) => Ok((parsed, content.hash)),
+        Err(ParseError::NotDrawing) => Err(MESSAGE_NOT_OURS.to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// What an export hands back from its background job.
+enum Exported {
+    /// PNG bytes for the clipboard, which only the UI thread may write.
+    Copy(Vec<u8>),
+    /// The name of the file written beside the drawing.
+    Saved(String),
 }
 
 /// `{stem} copy.svg`, `{stem} copy 2.svg`… the first free sibling name.
@@ -623,7 +645,7 @@ impl Shell {
         self.spawn_guarded(
             window,
             cx,
-            move || vault.read_note(&read_path),
+            move || parse_drawing(vault.read_note(&read_path)),
             |_| true,
             move |shell, result, window, cx| {
                 let Some(at) = shell.drawing_index(&path) else {
@@ -632,7 +654,7 @@ impl Shell {
                 if let Some(tab) = shell.drawing_at_mut(at)
                     && tab.load_id == load_id
                 {
-                    tab.set_loaded(result);
+                    tab.set_parsed(result);
                 }
                 if shell.focused_tab_index() == Some(at) {
                     shell.sync_drawing_slider(window, cx);
@@ -820,61 +842,70 @@ impl Shell {
             return;
         };
         let options = Self::export_options_for(open, scale, bg, selection, theme_bg);
-        let svg = app_draw::to_svg_with(open.editor.scene(), &options);
-        if copy {
-            let notice = match png_at(&renderer, &svg, scale) {
-                Err(error) => Notice::danger(format!("Could not copy the drawing: {error}")),
-                Ok(bytes) => {
-                    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
-                    cx.write_to_clipboard(ClipboardItem::new_image(&image));
-                    Notice::info("Copied the drawing as PNG.".to_owned())
-                }
-            };
-            self.show_notice(notice, cx);
-            cx.notify();
-            return;
-        }
+        // The scene is shared, not copied. The SVG, the PNG (a full render, seconds for a big
+        // board) and the file all happen off the UI thread; the window only hears the result.
+        let scene = open.editor.scene().clone();
         let stem = path.strip_suffix(".svg").unwrap_or(&path).to_owned();
-        let (bytes, ext, svg_export) = match format {
-            ExportFormat::Png => match png_at(&renderer, &svg, scale) {
-                Ok(bytes) => (bytes, "png", false),
-                Err(error) => {
-                    self.show_notice(
-                        Notice::danger(format!("Could not export the drawing: {error}")),
-                        cx,
-                    );
-                    cx.notify();
-                    return;
-                }
-            },
-            ExportFormat::Svg => (svg.into_bytes(), "svg", true),
-        };
-        let mut result = Err("Too many exports with the same name.".to_owned());
-        for attempt in 1..=999 {
-            let name = match (svg_export, attempt) {
-                (true, 1) => format!("{stem} export.svg"),
-                (true, n) => format!("{stem} export {n}.svg"),
-                (false, 1) => format!("{stem}.{ext}"),
-                (false, n) => format!("{stem} {n}.{ext}"),
-            };
-            match vault.create_note_bytes(&name, &bytes) {
-                Ok(_) => {
-                    result = Ok(name);
-                    break;
-                }
-                Err(VaultError::AlreadyExists(_)) => continue,
-                Err(error) => {
-                    result = Err(error.to_string());
-                    break;
-                }
-            }
-        }
-        let notice = match result {
-            Ok(name) => Notice::info(format!("Exported {name}.")),
-            Err(error) => Notice::danger(format!("Could not export the drawing: {error}")),
-        };
-        self.show_notice(notice, cx);
+        self.show_notice(Notice::info("Exporting the drawing…".to_owned()), cx);
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move {
+                    let svg = app_draw::to_svg_with(&scene, &options);
+                    if copy {
+                        return png_at(&renderer, &svg, scale)
+                            .map(Exported::Copy)
+                            .map_err(|error| format!("Could not copy the drawing: {error}"));
+                    }
+                    let (bytes, ext, svg_export) = match format {
+                        ExportFormat::Png => match png_at(&renderer, &svg, scale) {
+                            Ok(bytes) => (bytes, "png", false),
+                            Err(error) => {
+                                return Err(format!("Could not export the drawing: {error}"));
+                            }
+                        },
+                        ExportFormat::Svg => (svg.into_bytes(), "svg", true),
+                    };
+                    let mut result = Err("Too many exports with the same name.".to_owned());
+                    for attempt in 1..=999 {
+                        let name = match (svg_export, attempt) {
+                            (true, 1) => format!("{stem} export.svg"),
+                            (true, n) => format!("{stem} export {n}.svg"),
+                            (false, 1) => format!("{stem}.{ext}"),
+                            (false, n) => format!("{stem} {n}.{ext}"),
+                        };
+                        match vault.create_note_bytes(&name, &bytes) {
+                            Ok(_) => {
+                                result = Ok(name);
+                                break;
+                            }
+                            Err(VaultError::AlreadyExists(_)) => continue,
+                            Err(error) => {
+                                result = Err(error.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    result
+                        .map(Exported::Saved)
+                        .map_err(|error| format!("Could not export the drawing: {error}"))
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                let notice = match done {
+                    Ok(Exported::Copy(bytes)) => {
+                        let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+                        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                        Notice::info("Copied the drawing as PNG.".to_owned())
+                    }
+                    Ok(Exported::Saved(name)) => Notice::info(format!("Exported {name}.")),
+                    Err(message) => Notice::danger(message),
+                };
+                shell.show_notice(notice, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn export_drawing_save(&mut self, cx: &mut Context<Self>) {

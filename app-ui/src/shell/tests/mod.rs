@@ -469,6 +469,8 @@ mod calendar_tab;
 mod chrome;
 mod drawing_tab;
 mod garden_perf;
+mod pdf_perf;
+mod drawing_perf;
 mod garden_tab;
 mod home;
 mod links;

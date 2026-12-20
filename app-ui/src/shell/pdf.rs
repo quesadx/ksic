@@ -1366,19 +1366,51 @@ mod tests {
         }
         parse_times.sort();
         let pdf = Arc::new(Pdf::new(bytes.clone()).expect("valid PDF"));
-        let sizes: Vec<PageSize> = pdf
-            .pages()
-            .iter()
-            .map(|page| {
-                let (width, height) = page.render_dimensions();
-                PageSize { width, height }
-            })
-            .collect();
+        let mut size_times = Vec::new();
+        let mut sizes: Vec<PageSize> = Vec::new();
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            sizes = pdf
+                .pages()
+                .iter()
+                .map(|page| {
+                    let (width, height) = page.render_dimensions();
+                    PageSize { width, height }
+                })
+                .collect();
+            size_times.push(t.elapsed());
+        }
+        size_times.sort();
         println!(
-            "file {file_bytes} bytes, {} pages, parse median {:.1} ms",
+            "file {file_bytes} bytes, {} pages, parse median {:.1} ms, every page's size median {:.2} ms",
             sizes.len(),
-            parse_times[parse_times.len() / 2].as_secs_f64() * 1e3
+            parse_times[parse_times.len() / 2].as_secs_f64() * 1e3,
+            size_times[size_times.len() / 2].as_secs_f64() * 1e3
         );
+        // A page from the middle and the last, at the reader's level and at the zoom limit.
+        for page_index in [sizes.len() / 2, sizes.len() - 1] {
+            for (what, width) in [("fit", 752.0), ("zoom limit", 752.0 * ZOOM_MAX)] {
+                let request = PageRequest {
+                    page: page_index,
+                    level: desired_level(sizes[page_index], width, 1.5),
+                };
+                let mut times = Vec::new();
+                let mut bytes = 0;
+                for _ in 0..5 {
+                    let t = std::time::Instant::now();
+                    let rendered = render_pdf_page(Arc::clone(&pdf), request).expect("page");
+                    times.push(t.elapsed());
+                    let size = rendered.image.size(0);
+                    bytes = size.width.0 as usize * size.height.0 as usize * 4;
+                }
+                times.sort();
+                println!(
+                    "page {page_index} at {what} (level {}): median {:.1} ms, {bytes} bytes",
+                    request.level,
+                    times[2].as_secs_f64() * 1e3
+                );
+            }
+        }
         let n = sizes.len().min(6);
         let requests: Vec<PageRequest> = (0..n)
             .map(|page| PageRequest {
