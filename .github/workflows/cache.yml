@@ -1,6 +1,6 @@
 name: cache
 
-# Build the Nix package and push it to ksic.cachix.org, so `nix run github:quesadx/ksic`
+# Build the Nix package and push it to ksic.cachix.org, so `nix run github:quesadx/ksic-notes`
 # downloads instead of compiling.
 on:
   push:

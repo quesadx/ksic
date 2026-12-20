@@ -65,7 +65,7 @@
           ksic = self.packages.${system}.default;
         in
         {
-          # `nix run github:quesadx/ksic#gl` on Arch, Fedora, Ubuntu...: ksic on nix's Mesa.
+          # `nix run github:quesadx/ksic-notes#gl` on Arch, Fedora, Ubuntu...: ksic on nix's Mesa.
           # shortcut: Mesa only (AMD, Intel); proprietary NVIDIA needs nixGL's impure
           # `auto` wrapper, see README.
           gl = pkgs.writeShellScriptBin "ksic" ''

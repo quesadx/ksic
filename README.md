@@ -55,8 +55,8 @@ Linux only. Pick the row that matches you:
 
 | You are on | Use |
 |---|---|
-| NixOS | `nix run github:quesadx/ksic` |
-| Arch, Fedora, Ubuntu... with Nix (AMD or Intel GPU) | `nix run github:quesadx/ksic#gl` |
+| NixOS | `nix run github:quesadx/ksic-notes` |
+| Arch, Fedora, Ubuntu... with Nix (AMD or Intel GPU) | `nix run github:quesadx/ksic-notes#gl` |
 | Arch, Fedora, Ubuntu... with Nix (NVIDIA driver) | [NVIDIA below](#nvidia-with-nix) |
 | No Nix | [Flatpak below](#flatpak) |
 
@@ -66,9 +66,9 @@ Needs [Nix](https://nixos.org/download) with flakes enabled. Try it without inst
 anything, or install it:
 
 ```sh
-nix run github:quesadx/ksic -- ~/notes        # NixOS: try it
-nix run github:quesadx/ksic#gl -- ~/notes     # other distros: try it
-nix profile add github:quesadx/ksic#gl        # install `ksic` (drop `#gl` on NixOS)
+nix run github:quesadx/ksic-notes -- ~/notes        # NixOS: try it
+nix run github:quesadx/ksic-notes#gl -- ~/notes     # other distros: try it
+nix profile add github:quesadx/ksic-notes#gl        # install `ksic` (drop `#gl` on NixOS)
 ksic ~/notes
 ```
 
@@ -86,13 +86,13 @@ the cache Nix compiles ksic itself, about 15 minutes. (Nix also trusts it if you
 [nixGL](https://github.com/nix-community/nixGL):
 
 ```sh
-nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic
+nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic-notes
 ```
 
 ### Flatpak
 
 No Nix needed. Download `ksic-preview-<version>-x86_64.flatpak` from the
-[latest release](https://github.com/quesadx/ksic/releases), then:
+[latest release](https://github.com/quesadx/ksic-notes/releases), then:
 
 ```sh
 flatpak install --user ./ksic-preview-<version>-x86_64.flatpak
