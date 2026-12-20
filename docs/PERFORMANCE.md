@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 26 is the
+Append-only record of measured performance work, the newest runs first (Run 27 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,159 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 27 - 2026-12-19 (task M61-005): the calendar, and every small surface
+
+Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U (12 threads), 14 GB, NVMe ext4, Rust 1.100.0, `gpui-kit` 0.13.0.
+Probes in release with LTO off and 16 codegen units (`CARGO_PROFILE_RELEASE_LTO=off
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`), `MALLOC_ARENA_MAX=1`, one fresh process per fixture size so the
+`RssAnon` rows are first-load figures. "Before" is a worktree of `5383e20` (the task's first commit) with the same
+probe files copied in, built the same way; "after" is this branch. Medians of 5 unless noted.
+
+### Part 1: calendar, recurrence, ICS and reminders
+
+New ignored probes in `app-ui/src/shell/tests/calendar_perf.rs`, a deterministic fixture relative to today:
+`KSIC_BENCH_EVENTS=N` writes N one-day files (all-day, UTC, TZID, floating; a fifth with an alarm) and N / 10 series
+files (daily, `BYDAY` weekly, `BYMONTHDAY` monthly, yearly, `INTERVAL`/`COUNT`; every one with an `EXDATE`, a
+category, a link, a vendor property and a quarter with an alarm; one in nine with a moved instance); the second
+probe builds one `.ics` of N events, a fifth of them series.
+
+```
+KSIC_BENCH_EVENTS=300 cargo test --release -p app-ui --lib calendar_scale_cost -- --ignored --nocapture --test-threads=1
+KSIC_BENCH_EVENTS=5000 cargo test --release -p app-ui --lib calendar_scale_cost -- --ignored --nocapture --test-threads=1
+KSIC_BENCH_FILE_EVENTS=500,5000 cargo test --release -p app-ui --lib calendar_file_scale_cost -- --ignored --nocapture --test-threads=1
+```
+
+**Cause.** `CalendarFile::occurrences` expanded every open-ended series to calcard's 10,000-occurrence cap (a yearly
+rule to the year 9999: 7,976 dates), and the two callers used a window of four years (the grid) or a minute (the
+reminder poll). 229,024 occurrences were built to show 8,179 items at 330 files, and 3.8 million to show 159,471 at
+5,500. The reminder thread did this every 30 seconds for every file, alarms or not. Behind it, each of the 160,000
+items cloned five strings and a vector, and four per-frame answers (`event_count`, `categories`, `events_on`,
+`next_per_event`) scanned or sorted all of them.
+
+| Metric (median of 5) | 330 files before | after | 5,500 files before | after |
+|---|---:|---:|---:|---:|
+| `calendar_view::load` (background thread) | 276.9 ms | **10.2 ms** | 4.74 s | **200 ms** |
+| `reminders::scan`, every 30 s | 276.1 ms | **4.0 ms** | 4.57 s | **69.4 ms** |
+| Open the Calendar tab, load settled | 308 ms | **28.9 ms** | 4.81 s | **239 ms** |
+| `RssAnon` after the first load (fresh process) | +5,460 KiB | **+816 KiB** | +71,536 KiB | **+13,680 KiB** |
+| `events_on` one day (per cell, per frame) | 7.9 us | 0.11 us | 327 us | 0.37 us |
+| `event_count` + `categories` (every frame) | 689 + 321 us | 0.02 + 0.02 us | 45.8 + 22.4 ms | 0.02 + 0.02 us |
+| `next_per_event` (Events panel, picker) | 720 us | 293 us | 76.3 ms | 5.56 ms |
+| First frame of the tab | 7.13 ms | 4.32 ms | 146 ms | 18.4 ms |
+| Steady month frame (empty month: 1.26 ms) | 6.85 ms | **3.74 ms** | 111.6 ms | **17.1 ms** |
+| Next month, with its frame | 10.1 ms | 7.3 ms | 120.8 ms | 25.4 ms |
+| Next day, with its frame | 7.65 ms | 4.78 ms | 115.6 ms | 18.3 ms |
+| Steady week frame | 4.22 ms | 2.35 ms | 125.0 ms | 48.2 ms |
+| Items loaded | 8,179 | 8,179 | 159,471 | 159,471 |
+
+The item count is identical before and after, and so are the items (the existing `calendar_view` and `reminders`
+tests, `loads_timed_all_day_cancelled_and_recurring_events_sorted` among them, pass; three of them build their
+expected items through a helper now), which is the check that nothing was dropped.
+
+Kept, in the order measured (each alone, then together as above):
+
+1. **`CalendarFile::occurrences_until(stop)`** (`app-calendar/src/lib.rs`): the same expansion with each open-ended
+   series stopped, on an in-memory copy, at the date `stop(DTSTART)` gives. A rule with its own `COUNT` or an earlier
+   `UNTIL` is untouched, a series starting after the stop still yields its first date, and the file on disk is
+   never rewritten (the serialisation is compared in the test). `calendar_view::load` stops at the later of the
+   window's end and the series' own first window, plus two days for the viewer's clock; the reminder poll stops at
+   today plus its furthest-ahead relative alarm plus two days, and expands nothing for a series without an alarm.
+   Tests: `a_stopped_series_is_the_unbounded_one_cut_at_the_date` (nine rule shapes, one file and alone, equal to the
+   unbounded list filtered by date, exception instance included), `a_stop_expands_years_not_the_whole_cap`, and
+   `an_open_ended_series_fires_its_early_alarm_and_a_quiet_one_costs_nothing` (a yearly event with a week's notice).
+2. **One copy for a file of many series.** `occurrences` cloned the whole file once per series and hid the others;
+   it now clones once and swaps component types in place. A file with no recurring event returns at once.
+   `occurrences()` of one `.ics` of 5,000 events (1,000 series): 11.31 s -> 5.24 s, 500 events 576 -> 523 ms
+   (this path is only the edit and skip code now, not the load).
+3. **Occurrences grouped by UID** once per file instead of filtered per event (`load` and the poll were O(events x
+   occurrences) in a file of many series).
+4. **`CalendarItem` shares its event** (`Arc<ItemEvent>`, reached through `Deref`, so `item.uid` reads as before)
+   and one `Arc<str>` per distinct `HH:MM` for the load: an item is about 48 B (`Arc`, two dates, the time, the
+   start) instead of a struct holding five owned strings and a vector. The `RssAnon` rows above are changes 1 and
+   4 together; they were not split.
+5. **`CalendarData` caches what a frame asks of the whole set** (`event_count`, `categories`, the longest span) and
+   answers `events_on` and `next_per_event` from a binary-searched window of the start-sorted items. Test
+   `the_sorted_window_finds_what_a_full_scan_finds` compares both against the scan they replaced for spans from 0
+   to 30 days over 220 days.
+
+Not changed, with the number:
+
+| Idea | Result | Why not |
+|---|---|---|
+| Import (`import_file`) without a directory `fsync` per resource | 500 events 355 ms, 5,000 events 13.4-16.0 s, 0.7 ms and 3.2 ms a resource; a Python probe of the same temp file, `fsync`, link, directory `fsync` reads 1.2-1.9 ms a file and 0.7 ms of that is the directory | Disk-bound and the write path is non-negotiable; it blocks the UI thread, which is [M61-024](tasks/M61-024-ics-import-off-the-ui-thread.md) |
+| Calendar window of two years each side | a daily series is 1,460 items, 100 daily series 146,000 | A behaviour limit (`shortcut` in `calendar_view.rs`), not a measurement; an item is about 48 B now |
+| Skip unparsed files in the poll (`contains("VALARM")`) or cache by mtime | parse is about 10 us a file: 55 ms of the 200 ms load and the 69 ms poll at 5,500 files, 3 ms at 330 | Real but small at a student's calendar; [M61-026](tasks/M61-026-calendar-skip-unchanged-files.md) |
+| Fewer items in the Day panel and week column | 170 events a day: Day row about 80 us (`item_row_stacked` measures text), week pill about 20 us; 17.1 ms month, 48.2 ms week at 5,500 files | A virtualised list or a cap changes what the user sees: [M61-025](tasks/M61-025-day-list-with-hundreds-of-events.md) |
+| `shrink_to_fit` on the loaded items (growth slack of up to 2x) | 5,500 files +13,696 against +13,680 KiB, 330 files +816 KiB both | No gain; reverted |
+| calcard expansion itself | about 1.1 us an occurrence (3.8 M in 4.2 s) | No range API in calcard 0.3.14 (pinned); the stop above is the range |
+
+Left with a measured cause: a month frame of a calendar with 100 daily series is 17.1 ms (a frame) and the week
+frame 48 ms ([M61-025](tasks/M61-025-day-list-with-hundreds-of-events.md)); the calendar loads and the event picker
+before the tab loaded it read on the UI thread ([M61-026](tasks/M61-026-calendar-skip-unchanged-files.md));
+importing blocks the window ([M61-024](tasks/M61-024-ics-import-off-the-ui-thread.md)).
+
+### Part 2: Home, math, dialogs, settings and themes
+
+New ignored probe `app-ui/src/shell/tests/surfaces_perf.rs`: each surface on a fresh shell of one vault (200 notes, a
+30-event calendar), the first frame already drawn; "first" is the call plus its first frame, "steady" the median
+of five further frames, "touch" the first interaction and its frame, called on the state directly (a key press in
+the headless harness costs 3.9 ms by itself, measured on a key the shell ignores, so presses are not used). Every
+row checks that the surface is on screen (`NOT OPEN` would print). Headless frames: element tree, layout and paint
+into a scene, not the GPU.
+
+```
+cargo test --release -p app-ui --lib small_surfaces_cost -- --ignored --nocapture --test-threads=1
+cargo test --release -p app-ui --lib theme_picker_cost -- --ignored --nocapture --test-threads=1
+```
+
+| Surface | First (call + frame) | Cold (first of 5) | Steady frame | First interaction + frame |
+|---|---:|---:|---:|---:|
+| Nothing open (reference) | 0.96 ms | 0.95 ms | 0.95 ms | 3.97 ms (a no-op key: the harness) |
+| Home | 1.09 ms | 1.49 ms | 1.01 ms | |
+| File / View / Settings / Help menu | 1.56 / 1.87 / 1.30 / 1.21 ms | 1.57 / 1.76 / 1.30 / 1.20 ms | 1.17 / 1.27 / 1.11 / 1.08 ms | |
+| Command palette, then the query `theme` | 4.01 ms | 4.06 ms | 2.82 ms | 1.51 ms |
+| Quick switcher, then `note 1` | 5.12 ms | 5.97 ms | 1.96 ms | 2.44 ms |
+| Theme picker (375 themes), then `nord` | 10.41 ms | 10.42 ms | 1.52 ms | 1.54 ms |
+| Math form, then a typeset `\frac{a}{b}+\sqrt{x}` | 4.46 ms | 8.10 ms | 1.71 ms | 1.82 ms |
+| Date picker, then three keys and Enter (month grid) | 1.40 ms | 1.46 ms | 1.06 ms | 1.97 ms |
+| Unsaved-changes dialog | 1.63 ms | 1.78 ms | 1.19 ms | |
+| Welcome guide | 1.86 ms | 1.86 ms | 1.25 ms | |
+| Calendar tab, 30 events, then next month | 1.97 ms | 3.61 ms | 1.93 ms | 2.68 ms |
+| New event form, then a typed title | 4.12 ms | 4.74 ms | 2.65 ms | 2.74 ms |
+| `Config::load` (settings and keymap files, defaults) | 3.6 us | | | |
+| `shell::init`, binding every key | 39 us | | | |
+
+**Every surface opens and answers its first interaction inside one frame (16.7 ms at 60 Hz); the slowest are the
+theme picker's first frame (10.4 ms, 375 rows measured by the kit) and the cold math form (8.1 ms, the first
+`ratex` typeset).** Nothing needed a change, so no code in this part changed. One thing to follow: the picker's
+own probe reads 9.3 ms for "open picker + first frame" here and 9.9 ms on `main`, against 5.1 / 4.9 ms in Run 21
+(the reference frame with no palette also read 0.73 ms against 0.54 ms), so part of it is the host and part is
+unexplained: [M61-027](tasks/M61-027-theme-picker-first-frame.md). Not measured: the GPU side of any surface (headless
+frames only), the welcome guide's later steps, the math gallery's categories.
+
+### Idle and start re-check, and the calendar in the real app
+
+`scripts/perf.sh 5`, fat-LTO release, private headless sway; `KSIC_BIN` runs one binary at a time: `main` at the
+task's first commit (`5383e20`, built in a worktree) and this branch, alternating the order each round. New in the
+script: `PERF_CALENDAR=330` adds a `calendar/` of 330 files (300 one-day events, 30 repeating series: daily,
+weekly, monthly and yearly, from 2025-01-01) to the 5-note vault, which Home loads at start and the reminder
+thread scans.
+
+| Vault | Binary | Launch to first frame | `RssAnon` | CPU, first 6 s | Wake-ups | Threads |
+|---|---|---:|---:|---:|---:|---:|
+| 5 notes (3 rounds of 5) | `main` | 44 / 45 / 45 ms | 9.3 MB | 60 ms | 6 /s | 21 |
+| 5 notes | this branch | 45 / 46 / 38 ms | 9.3 MB | 70 / 70 / 50 ms | 6 /s | 21 |
+| + 330-file calendar (2 rounds of 5) | `main` | 39 / 39 ms | **17.4 / 18.2 MB** | **920 ms** | 6 /s | 21 |
+| + 330-file calendar | this branch | 37 / 38 ms | **10.3 MB** | **70 ms** | 6 /s | 21 |
+
+With no calendar nothing moved beyond the noise (the host ran slow in the first rounds, 44-46 ms for both
+binaries, and read 38 ms at the end; the same binary swings 7 ms). With a calendar of a student's size the
+app held 8 MB more and spent 13x the CPU in its first six seconds on `main`, from the load and the poll's first
+scan racing at start; both are gone. Idle wake-ups stay 6 a second: the poll still wakes every 30 s.
+
+Commands: the probes above; `scripts/perf.sh 5`, `PERF_CALENDAR=330 scripts/perf.sh 5` with `KSIC_BIN=<binary>`;
+`nix develop -c ./scripts/check.sh`.
 
 ## Run 26 - 2026-12-19 (task M61-002): the daily-use paths, three parts
 

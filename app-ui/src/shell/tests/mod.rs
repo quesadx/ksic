@@ -464,6 +464,7 @@ fn open_shell_with_app_paths(
     )
 }
 
+mod calendar_perf;
 mod calendar_tab;
 mod chrome;
 mod drawing_tab;
@@ -480,6 +481,7 @@ mod pdf;
 mod perf_m49;
 mod shape_reuse;
 mod split_windows;
+mod surfaces_perf;
 mod tab_model;
 mod tab_motion;
 mod themes;

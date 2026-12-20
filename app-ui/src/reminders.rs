@@ -104,7 +104,7 @@ impl Scheduler {
 }
 
 /// Every alarm due within the late window, sorted by summary.
-fn scan(root: &Path, now: Timestamp) -> Vec<DueReminder> {
+pub(crate) fn scan(root: &Path, now: Timestamp) -> Vec<DueReminder> {
     let store = match CalendarStore::open(root) {
         Ok(store) => store,
         Err(StoreError::FolderNotFound(_)) => return Vec::new(),
@@ -129,18 +129,47 @@ fn scan(root: &Path, now: Timestamp) -> Vec<DueReminder> {
                 continue;
             }
         };
-        let occurrences = stored.calendar.occurrences();
-        for event in stored.calendar.events() {
-            let Ok(event) = event else {
-                tracing::warn!(resource = %name, "skipping a malformed event for reminders");
-                continue;
-            };
+        let events: Vec<CalendarEvent> = stored
+            .calendar
+            .events()
+            .filter_map(|event| {
+                if event.is_err() {
+                    tracing::warn!(resource = %name, "skipping a malformed event for reminders");
+                }
+                event.ok()
+            })
+            .collect();
+        // Only a series with an alarm needs its dates, and only up to the furthest-ahead
+        // relative alarm (plus a day each side for time zones): the rest of the series,
+        // and every file without an alarm on a series, costs nothing.
+        let reach = events
+            .iter()
+            .filter(|event| event.recurring && event.status != Some(EventStatus::Cancelled))
+            .flat_map(|event| &event.alarms)
+            .map(|alarm| match &alarm.trigger {
+                AlarmTrigger::Before(offset) => offset.as_secs(),
+                _ => 0,
+            })
+            .max();
+        let mut by_uid: HashMap<&str, Vec<_>> = HashMap::new();
+        let expanded = reach.map(|reach| {
+            let today = now.to_zoned_datetime(TimeZone::system()).date();
+            let days = i64::try_from(reach.div_ceil(86_400) + 2).unwrap_or(i64::MAX);
+            let stop = today
+                .checked_add(jiff::Span::new().days(days))
+                .unwrap_or(jiff::civil::Date::MAX);
+            stored.calendar.occurrences_until(|_| stop)
+        });
+        for occurrence in expanded.iter().flatten() {
+            by_uid.entry(&occurrence.uid).or_default().push(occurrence);
+        }
+        for event in &events {
             if !event.recurring {
-                collect(&name, &event, &event.start, now, &mut due);
+                collect(&name, event, &event.start, now, &mut due);
                 continue;
             }
             // Each expanded occurrence keeps the stored start's kind and zone.
-            for occurrence in occurrences.iter().filter(|o| o.uid == event.uid) {
+            for occurrence in by_uid.get(event.uid.as_str()).into_iter().flatten() {
                 let start = match &event.start {
                     EventTime::Date(_) => EventTime::Date(occurrence.start.date()),
                     EventTime::DateTime { zone, .. } => EventTime::DateTime {
@@ -148,7 +177,7 @@ fn scan(root: &Path, now: Timestamp) -> Vec<DueReminder> {
                         zone: zone.clone(),
                     },
                 };
-                collect(&name, &event, &start, now, &mut due);
+                collect(&name, event, &start, now, &mut due);
             }
         }
     }
@@ -368,6 +397,38 @@ mod tests {
         assert_eq!(due[0].summary, "Absolute");
         assert_eq!(due[0].body, "Absolute alarm");
         assert_eq!(due[0].key, "all.ics|Absolute|1795599000");
+    }
+
+    /// An open-ended series expands only as far as its furthest-ahead alarm needs: a
+    /// yearly event with a week's notice fires at the right second, and a series with no
+    /// alarm is never expanded (it would be ten thousand dates a poll).
+    #[test]
+    fn an_open_ended_series_fires_its_early_alarm_and_a_quiet_one_costs_nothing() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_event(
+            &root,
+            "birthday.ics",
+            &timed(
+                "Birthday",
+                "20200301T100000Z",
+                &format!(
+                    "RRULE:FREQ=YEARLY\r\n{}",
+                    display("-P1W", "Birthday next week")
+                ),
+            ),
+        );
+        write_event(
+            &root,
+            "daily.ics",
+            &timed("Quiet", "20200101T090000Z", "RRULE:FREQ=DAILY\r\n"),
+        );
+        // 22 Feb 10:00Z is exactly a week before the 1 March occurrence.
+        let due = scan(&root, at("2026-02-22T10:00:30Z"));
+        assert_eq!(due.len(), 1, "{due:?}");
+        assert_eq!(due[0].summary, "Birthday");
+        assert!(scan(&root, at("2026-02-22T10:05:00Z")).is_empty());
+        assert!(scan(&root, at("2026-02-21T10:00:30Z")).is_empty());
     }
 
     #[test]

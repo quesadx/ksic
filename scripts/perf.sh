@@ -2,6 +2,8 @@
 # Measure the numbers in the README's Performance table on the release build.
 #
 #   scripts/perf.sh [runs]        default 5 runs; prints a Markdown table of medians
+#   PERF_CALENDAR=330 scripts/perf.sh   the same vault plus a calendar of 330 files (300
+#                                 one-day events and 30 repeating series, M61-005)
 #
 # Method (docs/RAM.md Run 14): the app runs on a private headless sway, which still uses
 # the real GPU and never opens a window on your desktop. Each run has clean state
@@ -45,6 +47,17 @@ done
 vault="$work/vault"
 mkdir -p "$vault"
 for n in Welcome Ideas Reading Journal Todo; do printf '# %s\n\nA note.\n' "$n" >"$vault/$n.md"; done
+if [ -n "${PERF_CALENDAR:-}" ]; then
+    mkdir -p "$vault/calendar"
+    today="$(date +%Y%m%d)"
+    rules=(DAILY WEEKLY MONTHLY YEARLY)
+    for n in $(seq 1 "$PERF_CALENDAR"); do
+        rrule="" start="$today"
+        if [ $((n % 11)) -eq 0 ]; then rrule="RRULE:FREQ=${rules[$((n % 4))]}"$'\r\n'; start=20250101; fi
+        printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ksic//perf//EN\r\nBEGIN:VEVENT\r\nUID:e%s@perf\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:%sT%02d0000Z\r\n%sSUMMARY:Event %s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n' \
+            "$n" "$start" $((8 + n % 10)) "$rrule" "$n" >"$vault/calendar/e$n.ics"
+    done
+fi
 
 now_ns() { date +%s%N; }
 ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }          # utime + stime, 10 ms each

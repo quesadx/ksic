@@ -341,7 +341,13 @@ impl Shell {
             _ => None,
         };
         match item {
-            Some(item) => self.open_calendar_event(item.name, item.uid, item.start, window, cx),
+            Some(item) => self.open_calendar_event(
+                item.name.clone(),
+                item.uid.clone(),
+                item.start,
+                window,
+                cx,
+            ),
             None => self.set_active_message("That event no longer exists.".to_owned(), cx),
         }
     }
@@ -1518,7 +1524,7 @@ impl Shell {
         let today = jiff::ZonedDateTime::now().date();
         let categories = match &self.calendar_data {
             CalendarLoad::Loaded(data) => data.categories(),
-            _ => Vec::new(),
+            _ => &[],
         };
         let title = match view.span {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
@@ -1619,7 +1625,7 @@ impl Shell {
                             .min_w_0()
                             .when(!categories.is_empty(), |row| {
                                 row.child(calendar_category_filter(
-                                    categories,
+                                    categories.to_vec(),
                                     view.category.clone(),
                                     cx,
                                 ))
@@ -1925,7 +1931,7 @@ impl Shell {
         let text = item.day_text_on(day);
         // Only the start day carries the time; an all-day event has no marker.
         let marker = if day == item.start {
-            item.time.clone().unwrap_or_default()
+            item.time.as_deref().unwrap_or_default().to_owned()
         } else {
             String::new()
         };
@@ -2718,7 +2724,7 @@ pub(super) fn calendar_pill(
                 .w_full()
                 .min_w_0()
                 .when_some(time, |row, time| {
-                    row.child(div().flex_none().text_color(muted).child(time))
+                    row.child(div().flex_none().text_color(muted).child(time.to_string()))
                 })
                 .child(div().flex_1().min_w_0().truncate().child(summary)),
         )

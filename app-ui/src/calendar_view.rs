@@ -3,8 +3,9 @@
 //! One vdir collection at `<vault>/calendar` is loaded into flat, sorted items. The view
 //! needs the covered range, an optional wall time and a label; it never writes the store.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use app_calendar::{
     CalendarEvent, CalendarStore, EventEnd, EventStatus, EventTime, Occurrence, StoreError,
@@ -28,17 +29,13 @@ fn window_span() -> Span {
 
 pub(crate) const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+/// What every occurrence of one event shares. A series of 1,460 days holds one of these,
+/// not 1,460 copies of its strings.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CalendarItem {
+pub(crate) struct ItemEvent {
     /// Resource that holds this event, needed to edit it.
     pub name: String,
     pub uid: String,
-    /// The first day the stored occurrence covers.
-    pub start: Date,
-    /// The last day it covers; equal to `start` for a one-day event.
-    pub last: Date,
-    /// `HH:MM` on the viewer's clock; `None` for all-day events.
-    pub time: Option<String>,
     pub summary: String,
     pub recurring: bool,
     /// A moved occurrence (`RECURRENCE-ID`): it shares its file and UID with the series,
@@ -50,9 +47,44 @@ pub(crate) struct CalendarItem {
     pub categories: Vec<String>,
     /// `LOCATION`, shown beside the time in the Day list.
     pub location: Option<String>,
+}
+
+/// One occurrence: the event's shared fields (reached through `Deref`, so `item.uid` reads
+/// as before) and what differs per day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CalendarItem {
+    event: Arc<ItemEvent>,
+    /// The first day the stored occurrence covers.
+    pub start: Date,
+    /// The last day it covers; equal to `start` for a one-day event.
+    pub last: Date,
+    /// `HH:MM` on the viewer's clock; `None` for all-day events. One string per distinct
+    /// minute of the day for the whole load (see [`Clocks`]).
+    pub time: Option<Arc<str>>,
     /// This occurrence's start as written in the file (midnight for all-day), which
     /// "Skip this one" writes as the EXDATE.
     pub occurrence: jiff::civil::DateTime,
+}
+
+impl std::ops::Deref for CalendarItem {
+    type Target = ItemEvent;
+
+    fn deref(&self) -> &ItemEvent {
+        &self.event
+    }
+}
+
+/// `HH:MM` strings, one allocation per distinct minute instead of one per occurrence.
+#[derive(Default)]
+struct Clocks(HashMap<(i8, i8), Arc<str>>);
+
+impl Clocks {
+    fn get(&mut self, time: Time) -> Arc<str> {
+        self.0
+            .entry((time.hour(), time.minute()))
+            .or_insert_with(|| time.strftime("%H:%M").to_string().into())
+            .clone()
+    }
 }
 
 /// The leaf a link chip shows: a folder name or a note stem.
@@ -101,18 +133,67 @@ impl CalendarItem {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CalendarData {
+    /// Sorted by start day (see [`load`]); `events_on` and `next_per_event` rely on it.
     pub items: Vec<CalendarItem>,
     /// Malformed resources or events, one line each; the rest still load.
     pub warnings: Vec<String>,
     /// `<vault>/calendar` does not exist yet.
     pub missing: bool,
+    /// Stored events, not occurrences: a series counts once. Answered every frame by the
+    /// status bar, so it is counted once at load.
+    event_count: usize,
+    /// Categories present in the loaded events, case-insensitively unique and sorted;
+    /// the calendar header reads it every frame.
+    categories: Vec<String>,
+    /// The longest span in days any item covers, so a day's items start no earlier than
+    /// that many days before it.
+    max_span: i32,
 }
 
 impl CalendarData {
-    pub(crate) fn events_on(&self, date: Date) -> impl Iterator<Item = &CalendarItem> {
-        self.items
+    /// Sort the items and cache what every frame asks of the whole set.
+    fn finish(&mut self) {
+        self.items.sort_by(|a, b| {
+            a.start
+                .cmp(&b.start)
+                .then_with(|| a.time.cmp(&b.time))
+                .then_with(|| a.summary.cmp(&b.summary))
+        });
+        self.event_count = self
+            .items
             .iter()
-            .filter(move |item| item.start <= date && date <= item.last)
+            .map(|item| (&item.name, &item.uid))
+            .collect::<HashSet<_>>()
+            .len();
+        self.max_span = self
+            .items
+            .iter()
+            .map(|item| (item.last - item.start).get_days())
+            .max()
+            .unwrap_or(0);
+        // The first spelling of each category, in the order the items hold it.
+        let mut first: BTreeMap<String, &String> = BTreeMap::new();
+        for category in self.items.iter().flat_map(|item| &item.categories) {
+            first.entry(category.to_lowercase()).or_insert(category);
+        }
+        self.categories = first.into_values().cloned().collect();
+    }
+
+    /// The items whose start is no later than `date` and, in sorted order, no earlier than
+    /// the longest span before it: the only ones that can cover it.
+    fn candidates(&self, date: Date) -> &[CalendarItem] {
+        let earliest = date
+            .checked_sub(Span::new().days(self.max_span))
+            .unwrap_or(Date::MIN);
+        let from = self.items.partition_point(|item| item.start < earliest);
+        let to = self.items.partition_point(|item| item.start <= date);
+        &self.items[from..to]
+    }
+
+    pub(crate) fn events_on(&self, date: Date) -> impl Iterator<Item = &CalendarItem> {
+        self.candidates(date)
+            .iter()
+            .filter(move |item| date <= item.last)
     }
 
     /// The next occurrence of each event that has not ended by `now` and passes `keep`,
@@ -135,17 +216,25 @@ impl CalendarData {
                     .as_deref()
                     .is_some_and(|time| time < clock.as_str())
         };
-        let later: BTreeSet<_> = self
-            .items
-            .iter()
-            .filter(|item| item.start > today)
-            .map(|item| (&item.name, &item.uid))
-            .collect();
-        let mut seen = BTreeSet::new();
-        self.items
+        // Items that cannot reach today (they start before it and end before it) are
+        // skipped by position; the ones after today are the "later" occurrences.
+        let from = self.items.partition_point(|item| {
+            item.start
+                < today
+                    .checked_sub(Span::new().days(self.max_span))
+                    .unwrap_or(Date::MIN)
+        });
+        let after = self.items.partition_point(|item| item.start <= today);
+        let has_later = |item: &CalendarItem| {
+            self.items[after..]
+                .iter()
+                .any(|later| later.name == item.name && later.uid == item.uid)
+        };
+        let mut seen = HashSet::new();
+        self.items[from..]
             .iter()
             .filter(|item| item.last >= today && keep(item))
-            .filter(|item| !(started(item) && later.contains(&(&item.name, &item.uid))))
+            .filter(|item| !(started(item) && has_later(item)))
             .filter(|item| seen.insert((&item.name, &item.uid)))
             .collect()
     }
@@ -161,32 +250,12 @@ impl CalendarData {
 
     /// Stored events, not occurrences: a series counts once.
     pub(crate) fn event_count(&self) -> usize {
-        self.items
-            .iter()
-            .map(|item| (&item.name, &item.uid))
-            .collect::<BTreeSet<_>>()
-            .len()
+        self.event_count
     }
 
     /// Categories present in the loaded events, case-insensitively unique and sorted.
-    pub(crate) fn categories(&self) -> Vec<String> {
-        let mut categories = BTreeSet::new();
-        for item in &self.items {
-            for category in &item.categories {
-                categories.insert(category.to_lowercase());
-            }
-        }
-        categories
-            .into_iter()
-            .map(|category| {
-                self.items
-                    .iter()
-                    .flat_map(|item| &item.categories)
-                    .find(|item| item.to_lowercase() == category)
-                    .cloned()
-                    .unwrap_or(category)
-            })
-            .collect()
+    pub(crate) fn categories(&self) -> &[String] {
+        &self.categories
     }
 }
 
@@ -262,6 +331,7 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     let names = store.list_calendars().map_err(|error| error.to_string())?;
     let mut data = CalendarData::default();
     let viewer = TimeZone::system();
+    let mut clocks = Clocks::default();
     let today = jiff::ZonedDateTime::now().date();
     let window = (
         today.checked_sub(window_span()).unwrap_or(Date::MIN),
@@ -270,11 +340,25 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     for name in names {
         match store.read_calendar(&name) {
             Ok(stored) => {
-                let occurrences = stored.calendar.occurrences();
+                // The grid only keeps what `collect` keeps, so a series stops expanding at the
+                // later of the window's end and its own first window (plus a day each side
+                // for the viewer's clock): a yearly series is a few dates, not ten thousand.
+                let occurrences = stored.calendar.occurrences_until(|start| {
+                    let own_end = start.checked_add(window_span()).unwrap_or(Date::MAX);
+                    let stop = own_end.max(window.1);
+                    stop.checked_add(Span::new().days(2)).unwrap_or(Date::MAX)
+                });
+                let mut by_uid: HashMap<&str, Vec<&Occurrence>> = HashMap::new();
+                for occurrence in &occurrences {
+                    by_uid.entry(&occurrence.uid).or_default().push(occurrence);
+                }
                 for event in stored.calendar.events() {
                     match event {
                         Ok(event) => {
-                            collect(&name, &event, &occurrences, &viewer, window, &mut data)
+                            let own = by_uid
+                                .get(event.uid.as_str())
+                                .map_or(&[][..], Vec::as_slice);
+                            collect(&name, &event, own, &viewer, window, &mut clocks, &mut data)
                         }
                         Err(error) => data.warnings.push(format!("{name}: {error}")),
                     }
@@ -283,12 +367,7 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
             Err(error) => data.warnings.push(format!("{name}: {error}")),
         }
     }
-    data.items.sort_by(|a, b| {
-        a.start
-            .cmp(&b.start)
-            .then_with(|| a.time.cmp(&b.time))
-            .then_with(|| a.summary.cmp(&b.summary))
-    });
+    data.finish();
     Ok(data)
 }
 
@@ -297,9 +376,10 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
 fn collect(
     name: &str,
     event: &CalendarEvent,
-    occurrences: &[Occurrence],
+    occurrences: &[&Occurrence],
     viewer: &TimeZone,
     window: (Date, Date),
+    clocks: &mut Clocks,
     data: &mut CalendarData,
 ) {
     if event.status == Some(EventStatus::Cancelled) {
@@ -314,9 +394,7 @@ fn collect(
     };
     let (start, time) = match &shown_start {
         EventTime::Date(date) => (*date, None),
-        EventTime::DateTime { local, .. } => {
-            (local.date(), Some(local.strftime("%H:%M").to_string()))
-        }
+        EventTime::DateTime { local, .. } => (local.date(), Some(clocks.get(local.time()))),
     };
     let summary = if event.summary.trim().is_empty() {
         "(untitled)".to_owned()
@@ -325,20 +403,22 @@ fn collect(
     };
     let last = last_day(&shown_start, shown_end.as_ref());
     let item = CalendarItem {
-        name: name.to_owned(),
-        uid: event.uid.clone(),
+        event: Arc::new(ItemEvent {
+            name: name.to_owned(),
+            uid: event.uid.clone(),
+            summary,
+            recurring: event.recurring,
+            moved: event.recurrence_id.is_some(),
+            link: event.link.clone(),
+            categories: event.categories.clone(),
+            location: event
+                .location
+                .clone()
+                .filter(|text| !text.trim().is_empty()),
+        }),
         start,
         last,
         time,
-        summary,
-        recurring: event.recurring,
-        moved: event.recurrence_id.is_some(),
-        link: event.link.clone(),
-        categories: event.categories.clone(),
-        location: event
-            .location
-            .clone()
-            .filter(|text| !text.trim().is_empty()),
         occurrence: match &event.start {
             EventTime::Date(date) => date.to_datetime(Time::midnight()),
             EventTime::DateTime { local, .. } => *local,
@@ -352,7 +432,7 @@ fn collect(
     // A series also keeps its own first window, so a new or fixed-date series shows in
     // full wherever today is.
     let own_end = start.checked_add(window_span()).unwrap_or(Date::MAX);
-    for occurrence in occurrences.iter().filter(|o| o.uid == event.uid) {
+    for occurrence in occurrences {
         let shown = zone.map_or(occurrence.start, |zone| {
             zone.to_viewer(occurrence.start, viewer)
         });
@@ -366,10 +446,7 @@ fn collect(
         data.items.push(CalendarItem {
             start: first,
             last,
-            time: item
-                .time
-                .as_ref()
-                .map(|_| shown.strftime("%H:%M").to_string()),
+            time: item.time.as_ref().map(|_| clocks.get(shown.time())),
             occurrence: occurrence.start,
             ..item.clone()
         });
@@ -484,22 +561,54 @@ pub(crate) fn week_label(days: &[Date]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    /// An item with the fields these tests care about; the rest are empty.
+    #[allow(clippy::too_many_arguments)]
+    fn item_of(
+        name: &str,
+        uid: &str,
+        (start, last): (Date, Date),
+        time: Option<&str>,
+        summary: &str,
+        (recurring, moved): (bool, bool),
+        link: Option<&str>,
+        occurrence: jiff::civil::DateTime,
+    ) -> CalendarItem {
+        CalendarItem {
+            event: Arc::new(ItemEvent {
+                name: name.to_owned(),
+                uid: uid.to_owned(),
+                summary: summary.to_owned(),
+                recurring,
+                moved,
+                link: link.map(str::to_owned),
+                categories: Vec::new(),
+                location: None,
+            }),
+            start,
+            last,
+            time: time.map(Arc::from),
+            occurrence,
+        }
+    }
 
     #[test]
     fn an_event_reference_round_trips_any_uid() {
-        let item = |uid: &str| CalendarItem {
-            name: "a.ics".into(),
-            uid: uid.into(),
-            start: jiff::civil::date(2026, 12, 16),
-            last: jiff::civil::date(2026, 12, 16),
-            time: Some("14:00".into()),
-            summary: "Exam [final]".into(),
-            recurring: false,
-            moved: false,
-            link: None,
-            categories: Vec::new(),
-            location: None,
-            occurrence: jiff::civil::date(2026, 12, 16).at(14, 0, 0, 0),
+        let item = |uid: &str| {
+            item_of(
+                "a.ics",
+                uid,
+                (
+                    jiff::civil::date(2026, 12, 16),
+                    jiff::civil::date(2026, 12, 16),
+                ),
+                Some("14:00"),
+                "Exam [final]",
+                (false, false),
+                None,
+                jiff::civil::date(2026, 12, 16).at(14, 0, 0, 0),
+            )
         };
         for uid in ["plain@ksic", "a b(c)d", "ünï/cødé%41"] {
             let reference = event_reference(&item(uid));
@@ -587,48 +696,36 @@ mod tests {
         assert_eq!(
             data.items,
             [
-                CalendarItem {
-                    name: "one.ics".to_owned(),
-                    uid: "all-day".to_owned(),
-                    start: date(2026, 11, 25),
-                    last: date(2026, 11, 25),
-                    time: None,
-                    summary: "Release".to_owned(),
-                    recurring: false,
-                    moved: false,
-                    link: None,
-                    categories: Vec::new(),
-                    location: None,
-                    occurrence: date(2026, 11, 25).to_datetime(Time::midnight()),
-                },
-                CalendarItem {
-                    name: "one.ics".to_owned(),
-                    uid: "timed".to_owned(),
-                    start: date(2026, 11, 25),
-                    last: date(2026, 11, 25),
-                    time: Some("09:00".to_owned()),
-                    summary: "Standup".to_owned(),
-                    recurring: false,
-                    moved: false,
-                    link: Some("Uni/CS101".to_owned()),
-                    categories: Vec::new(),
-                    location: None,
-                    occurrence: date(2026, 11, 25).at(9, 0, 0, 0),
-                },
-                CalendarItem {
-                    name: "one.ics".to_owned(),
-                    uid: "recurring".to_owned(),
-                    start: date(2026, 11, 26),
-                    last: date(2026, 11, 26),
-                    time: Some("10:00".to_owned()),
-                    summary: "Weekly".to_owned(),
-                    recurring: true,
-                    moved: false,
-                    link: None,
-                    categories: Vec::new(),
-                    location: None,
-                    occurrence: date(2026, 11, 26).at(10, 0, 0, 0),
-                },
+                item_of(
+                    "one.ics",
+                    "all-day",
+                    (date(2026, 11, 25), date(2026, 11, 25)),
+                    None,
+                    "Release",
+                    (false, false),
+                    None,
+                    date(2026, 11, 25).to_datetime(Time::midnight()),
+                ),
+                item_of(
+                    "one.ics",
+                    "timed",
+                    (date(2026, 11, 25), date(2026, 11, 25)),
+                    Some("09:00"),
+                    "Standup",
+                    (false, false),
+                    Some("Uni/CS101"),
+                    date(2026, 11, 25).at(9, 0, 0, 0),
+                ),
+                item_of(
+                    "one.ics",
+                    "recurring",
+                    (date(2026, 11, 26), date(2026, 11, 26)),
+                    Some("10:00"),
+                    "Weekly",
+                    (true, false),
+                    None,
+                    date(2026, 11, 26).at(10, 0, 0, 0),
+                ),
             ]
         );
         assert_eq!(
@@ -704,20 +801,16 @@ mod tests {
 
     #[test]
     fn item_text_puts_time_and_recurrence_marker_before_the_summary() {
-        let item = CalendarItem {
-            name: "one.ics".to_owned(),
-            uid: "one".to_owned(),
-            start: date(2026, 11, 25),
-            last: date(2026, 11, 25),
-            time: Some("09:05".to_owned()),
-            summary: "Standup".to_owned(),
-            recurring: true,
-            moved: false,
-            link: None,
-            categories: Vec::new(),
-            location: None,
-            occurrence: date(2026, 11, 25).at(9, 5, 0, 0),
-        };
+        let item = item_of(
+            "one.ics",
+            "one",
+            (date(2026, 11, 25), date(2026, 11, 25)),
+            Some("09:05"),
+            "Standup",
+            (true, false),
+            None,
+            date(2026, 11, 25).at(9, 5, 0, 0),
+        );
         assert_eq!(item_text(&item), "09:05 ↻ Standup");
         assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
 
@@ -728,6 +821,65 @@ mod tests {
         assert_eq!(multi.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
         assert_eq!(multi.text_on(date(2026, 11, 26)), "↳ Standup");
         assert_eq!(multi.day_text_on(date(2026, 11, 26)), "Standup");
+    }
+
+    /// `events_on` and `next_per_event` read a window of the sorted items; they must give
+    /// what a scan of every item gives, for spans that start long before the day.
+    #[test]
+    fn the_sorted_window_finds_what_a_full_scan_finds() {
+        let mut data = CalendarData::default();
+        for n in 0..60i64 {
+            let start = date(2026, 1, 1) + Span::new().days(n * 3);
+            let span = [0, 0, 1, 9, 30][n as usize % 5];
+            data.items.push(item_of(
+                "a.ics",
+                &format!("e{}", n % 7),
+                (start, start + Span::new().days(span)),
+                (n % 2 == 0).then_some("09:00"),
+                &format!("Event {n}"),
+                (n % 3 == 0, false),
+                None,
+                start.at(9, 0, 0, 0),
+            ));
+        }
+        data.finish();
+        assert_eq!(data.event_count(), 7);
+        for offset in 0..220 {
+            let day = date(2025, 12, 1) + Span::new().days(offset);
+            let scan: Vec<_> = data
+                .items
+                .iter()
+                .filter(|item| item.start <= day && day <= item.last)
+                .collect();
+            assert_eq!(data.events_on(day).collect::<Vec<_>>(), scan, "{day}");
+        }
+        for offset in [0, 17, 90, 170, 400] {
+            let now = (date(2026, 1, 1) + Span::new().days(offset)).at(12, 0, 0, 0);
+            let today = now.date();
+            let upcoming = data.next_per_event(now, |_| true);
+            // The scan this replaced: every item, a set of the later ones, a set seen.
+            let clock = now.strftime("%H:%M").to_string();
+            let later: BTreeSet<_> = data
+                .items
+                .iter()
+                .filter(|item| item.start > today)
+                .map(|item| (&item.name, &item.uid))
+                .collect();
+            let mut seen = BTreeSet::new();
+            let scan: Vec<_> = data
+                .items
+                .iter()
+                .filter(|item| item.last >= today)
+                .filter(|item| {
+                    !(item.recurring
+                        && item.start == today
+                        && item.time.as_deref().is_some_and(|t| t < clock.as_str())
+                        && later.contains(&(&item.name, &item.uid)))
+                })
+                .filter(|item| seen.insert((&item.name, &item.uid)))
+                .collect();
+            assert_eq!(upcoming, scan, "{today}");
+        }
     }
 
     #[test]

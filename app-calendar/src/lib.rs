@@ -91,8 +91,22 @@ impl CalendarFile {
     /// `calcard` rejects yields its stored start, so the event still shows once; a
     /// series whose occurrences were all skipped yields nothing.
     // shortcut: at most `OCCURRENCE_LIMIT` per series counted from DTSTART (a daily
-    // series runs ~27 years), upgrade to range-bounded expansion when calcard offers one.
+    // series runs ~27 years); `occurrences_until` stops sooner, upgrade the rest when
+    // calcard can skip ahead to a range.
     pub fn occurrences(&self) -> Vec<Occurrence> {
+        self.expand_series(None)
+    }
+
+    /// [`occurrences`](Self::occurrences) with each open-ended series stopped at the date
+    /// `until` gives for its DTSTART date (the series is still counted from DTSTART, so
+    /// every occurrence up to that date is the one `occurrences` returns). A rule with
+    /// its own `COUNT` or an earlier `UNTIL` is left as written, and the stored file is
+    /// never touched: the stop is set on a copy.
+    pub fn occurrences_until(&self, until: impl Fn(Date) -> Date) -> Vec<Occurrence> {
+        self.expand_series(Some(&until))
+    }
+
+    fn expand_series(&self, until: Option<&dyn Fn(Date) -> Date>) -> Vec<Occurrence> {
         let series: std::collections::BTreeSet<&str> = self
             .inner
             .components
@@ -101,24 +115,51 @@ impl CalendarFile {
             .filter(|component| entry(component, ICalendarProperty::Rrule).is_some())
             .filter_map(|component| text(component, ICalendarProperty::Uid))
             .collect();
+        // Only a series with a UID and an RRULE ever yields an occurrence.
+        if series.is_empty() {
+            return Vec::new();
+        }
+        let mut copy = None;
+        if let Some(until) = until {
+            let mut bounded = self.inner.clone();
+            for component in &mut bounded.components {
+                stop_series(component, until);
+            }
+            copy = Some(bounded);
+        }
         if series.len() <= 1 {
-            return self.expand(&self.inner);
+            return self.expand(copy.as_ref().unwrap_or(&self.inner));
         }
         // calcard's limit is shared by the whole file, so an endless series would starve
-        // the ones after it: expand each series alone, the others hidden in a copy whose
-        // component indices still match `inner`.
+        // the ones after it: expand each series alone. Every event and todo is hidden in
+        // the copy (its type swapped, so component indices still match `inner`) and only
+        // the series being expanded is shown again.
+        let mut copy = copy.unwrap_or_else(|| self.inner.clone());
+        let mut hidden: std::collections::BTreeMap<String, Vec<(usize, ICalendarComponentType)>> =
+            std::collections::BTreeMap::new();
+        for (index, component) in copy.components.iter_mut().enumerate() {
+            if component.component_type.has_time_ranges() {
+                if let Some(uid) = text(component, ICalendarProperty::Uid).map(str::to_string) {
+                    hidden
+                        .entry(uid)
+                        .or_default()
+                        .push((index, component.component_type.clone()));
+                }
+                component.component_type = ICalendarComponentType::VAlarm;
+            }
+        }
         series
             .into_iter()
             .flat_map(|uid| {
-                let mut alone = self.inner.clone();
-                for component in &mut alone.components {
-                    if component.component_type.has_time_ranges()
-                        && text(component, ICalendarProperty::Uid) != Some(uid)
-                    {
-                        component.component_type = ICalendarComponentType::VAlarm;
-                    }
+                let shown = hidden.get(uid).map(Vec::as_slice).unwrap_or_default();
+                for (index, kind) in shown {
+                    copy.components[*index].component_type = kind.clone();
                 }
-                self.expand(&alone)
+                let found = self.expand(&copy);
+                for (index, _) in shown {
+                    copy.components[*index].component_type = ICalendarComponentType::VAlarm;
+                }
+                found
             })
             .collect()
     }
@@ -199,6 +240,52 @@ fn parse_error(entry: Entry) -> String {
         Entry::TooManyComponents => "too many components".to_string(),
         Entry::ICalendar(_) | Entry::Eof => "no VCALENDAR component".to_string(),
         _ => "unrecognised iCalendar error".to_string(),
+    }
+}
+
+/// Give an open-ended RRULE of `component` an `UNTIL` at the date `until` returns for its
+/// start. A rule with `COUNT`, or with an `UNTIL` on or before that date, is left alone,
+/// and so is a component whose DTSTART does not parse.
+fn stop_series(component: &mut ICalendarComponent, until: &dyn Fn(Date) -> Date) {
+    if component.component_type != ICalendarComponentType::VEvent {
+        return;
+    }
+    let Some(start) = entry(component, ICalendarProperty::Dtstart)
+        .and_then(|start| parse_time(start, "DTSTART").ok())
+    else {
+        return;
+    };
+    let stop = until(start.date()).max(start.date());
+    let timed = matches!(start, EventTime::DateTime { .. });
+    for rule in component
+        .entries
+        .iter_mut()
+        .filter(|entry| entry.name == ICalendarProperty::Rrule)
+        .flat_map(|entry| entry.values.iter_mut())
+    {
+        let ICalendarValue::RecurrenceRule(rule) = rule else {
+            continue;
+        };
+        let later = |existing: &PartialDateTime| {
+            let existing = (
+                existing.year.unwrap_or(0),
+                existing.month.unwrap_or(0),
+                existing.day.unwrap_or(0),
+            );
+            existing > (stop.year() as u16, stop.month() as u8, stop.day() as u8)
+        };
+        if rule.count.is_some() || rule.until.as_ref().is_some_and(|u| !later(u)) {
+            continue;
+        }
+        rule.until = Some(PartialDateTime {
+            year: Some(stop.year() as u16),
+            month: Some(stop.month() as u8),
+            day: Some(stop.day() as u8),
+            hour: timed.then_some(23),
+            minute: timed.then_some(59),
+            second: timed.then_some(59),
+            ..PartialDateTime::default()
+        });
     }
 }
 
@@ -901,6 +988,76 @@ mod tests {
             .collect();
         // 25 Nov, 16 Dec: 2 Dec is excluded and 9 Dec is the moved instance.
         assert_eq!(starts, ["2026-11-25T10:00:00", "2026-12-16T10:00:00"]);
+    }
+
+    /// Every kind of start (UTC, zoned, floating, all-day) against rules that open-end in
+    /// different ways, in one file (several series) and alone.
+    fn bounded_rules() -> Vec<String> {
+        [
+            "UID:a\r\nDTSTART:20240105T090000Z\r\nRRULE:FREQ=DAILY\r\nEXDATE:20240106T090000Z\r\n",
+            "UID:b\r\nDTSTART;TZID=Europe/Berlin:20240101T100000\r\n\
+             RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\r\n",
+            "UID:c\r\nDTSTART:20240131T230000\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;BYSETPOS=-1\r\n",
+            "UID:d\r\nDTSTART;VALUE=DATE:20240229\r\nRRULE:FREQ=YEARLY\r\n",
+            "UID:e\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=30\r\n",
+            "UID:f\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY;UNTIL=20240110T090000Z\r\n",
+            "UID:g\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY;UNTIL=20990101T000000Z\r\n",
+            "UID:h\r\nDTSTART;VALUE=DATE:20240301\r\nRRULE:FREQ=DAILY;INTERVAL=3\r\n",
+            "UID:i\r\nDTSTART:20300101T090000Z\r\nRRULE:FREQ=WEEKLY\r\n",
+        ]
+        .iter()
+        .map(|body| vevent(&format!("{body}SUMMARY:x\r\n")))
+        .collect()
+    }
+
+    #[test]
+    fn a_stopped_series_is_the_unbounded_one_cut_at_the_date() {
+        let stop = Date::constant(2025, 3, 10);
+        let rules = bounded_rules();
+        let all = rules.concat();
+        let moved = vevent(
+            "UID:a\r\nRECURRENCE-ID:20240110T090000Z\r\nDTSTART:20240110T120000Z\r\nSUMMARY:m\r\n",
+        );
+        for input in rules
+            .iter()
+            .cloned()
+            .chain([format!("{all}{moved}")])
+            .map(|body| calendar(&body))
+        {
+            let file = CalendarFile::parse(&input).expect("parse");
+            let before = file.to_ical();
+            let cut = file.occurrences_until(|_| stop);
+            let mut expected: Vec<Occurrence> = file
+                .occurrences()
+                .into_iter()
+                .filter(|o| o.start.date() <= stop)
+                .collect();
+            let mut cut_sorted = cut.clone();
+            // A series that starts after the date still shows its first occurrence.
+            expected.extend(
+                file.occurrences()
+                    .into_iter()
+                    .filter(|o| o.start.date() > stop && o.uid == "i")
+                    .take(1),
+            );
+            for list in [&mut expected, &mut cut_sorted] {
+                list.sort_by(|a, b| (&a.uid, a.start).cmp(&(&b.uid, b.start)));
+            }
+            assert_eq!(cut_sorted, expected, "{input}");
+            assert_eq!(file.to_ical(), before, "the stored file never changes");
+        }
+    }
+
+    #[test]
+    fn a_stop_expands_years_not_the_whole_cap() {
+        let file = CalendarFile::parse(&calendar(&vevent(
+            "UID:y\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:x\r\n",
+        )))
+        .expect("parse");
+        // Every year up to 9999, which is what each yearly series cost before.
+        assert!(file.occurrences().len() > 7_000);
+        let cut = file.occurrences_until(|_| Date::constant(2030, 1, 1));
+        assert_eq!(cut.len(), 7, "2024 to 2030");
     }
 
     #[test]

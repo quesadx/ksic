@@ -3,7 +3,7 @@
 ## Where we are
 
 **0.1.4-preview is released** ([M57-001](tasks/M57-001-release-0.1.4.md)): 375 themes and
-the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26). Ships
+the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27). Ships
 as a Nix build and a Flatpak ([M46-001](tasks/M46-001-release-packaging.md)).
 
 ksic is notes, a plain `.ics` calendar whose events link to notes, the Garden, drawings,
@@ -49,8 +49,14 @@ new `todo` task.
    Left over: [M61-020](tasks/M61-020-incremental-shaping.md) (editor keystroke proportional to the edit),
    [M61-021](tasks/M61-021-vault-walk-off-the-ui-thread.md), [M61-022](tasks/M61-022-first-index-at-50k.md),
    [M61-023](tasks/M61-023-many-open-tabs.md); **M50-002 was not started** (still `todo`, see below).
-4. [M61-005](tasks/M61-005-calendar-and-small-surfaces.md) — calendar and reminders, then
-   Home, math, dialogs, settings and themes.
+4. [M61-005](tasks/M61-005-calendar-and-small-surfaces.md) — **done**: a calendar's load and the 30-second
+   reminder poll cost 25x and 65x less (330 files: 277 -> 10 ms and 276 -> 4 ms; 5,500 files: 4.7 s -> 0.2 s and
+   4.6 s -> 69 ms) and hold 5-7x less heap (+5.5 -> +0.8 MB; +71.5 -> +13.7 MB; in the app a 330-file calendar went 17.4 -> 10.3 MB and 920 -> 70 ms of start CPU); every small surface
+   (Home, menus, palette, picker, math, dialogs, welcome, forms) opens and answers inside one frame, so none
+   changed (PERFORMANCE.md Run 27, RAM.md Run 19). Left over: [M61-024](tasks/M61-024-ics-import-off-the-ui-thread.md)
+   (import blocks the window), [M61-025](tasks/M61-025-day-list-with-hundreds-of-events.md) (170 events on one day),
+   [M61-026](tasks/M61-026-calendar-skip-unchanged-files.md) (stat instead of parse),
+   [M61-027](tasks/M61-027-theme-picker-first-frame.md) (picker open 9 ms, was 5).
 5. [M61-006](tasks/M61-006-garden-drawings-pdf.md) — Garden (takes over M37-011 and M37-013),
    drawings, PDF viewer.
 6. [M61-011](tasks/M61-011-web-and-gate.md) — web bundle size and load, then budgets and a

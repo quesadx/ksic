@@ -5,6 +5,31 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 19 - 2026-12-19 (task M61-005): a calendar held 5 MB at 330 events, now 0.8 MB
+
+Same host as Run 18. Probe (ignored, in the tree): `KSIC_BENCH_EVENTS=300` and `=5000 cargo test --release -p app-ui
+--lib calendar_scale_cost -- --ignored --nocapture --test-threads=1`, one fresh process per size, release test
+profile (LTO off), `MALLOC_ARENA_MAX=1`; `RssAnon` is read before and after the first `calendar_view::load` (the
+load Home and the Calendar tab start on a background thread; the reminder poll builds the same expansion
+every 30 seconds). Details and the speed side: PERFORMANCE.md Run 27 part 1.
+
+| Calendar | `RssAnon` added by the first load, before | after | Items |
+|---|---:|---:|---:|
+| 330 files (300 one-day events, 30 series) | 5,460 KiB | **816 KiB** | 8,179 |
+| 5,500 files (5,000 events, 500 series) | 71,536 KiB | **13,680 KiB** | 159,471 |
+
+Two causes, fixed together and not separated: every open-ended series was expanded to calcard's 10,000-occurrence
+cap (229,024 occurrences built for 8,179 items; the transient stays in the heap after the load), and each item
+cloned its event's strings (name, uid, summary, link, categories, location, the `HH:MM` text). An item now holds
+one `Arc` to its event and one interned time string; it is about 48 B. Tried and
+rejected: `shrink_to_fit` on the items (growth slack up to 2x), +13,696 against +13,680 KiB. Not done: a month of
+items generated on demand instead of held for four years (a daily series is 1,460 items); the budget (under 1 MB
+for a student's 330 events) is met without it.
+
+In the app (`PERF_CALENDAR=330 scripts/perf.sh 5`, fat-LTO release, `RssAnon` 9 s after launch, medians of 5):
+**17.4 / 18.2 MB on `main`, 10.3 MB on this branch** for a vault with a 330-file calendar; the default vault with no
+calendar stays 9.3 MB on both (PERFORMANCE.md Run 27, idle re-check).
+
 ## Run 18 - 2026-12-19 (task M61-002): what a big vault and many tabs hold, measured, not changed
 
 Same host as Run 17; release test profile, `MALLOC_ARENA_MAX=1`, headless `Shell` under the test harness.

@@ -180,7 +180,7 @@ impl Shell {
     ) -> AnyElement {
         let text = item.day_text_on(today);
         let marker = if today == item.start {
-            item.time.clone().unwrap_or_default()
+            item.time.as_deref().unwrap_or_default().to_owned()
         } else {
             String::new()
         };
