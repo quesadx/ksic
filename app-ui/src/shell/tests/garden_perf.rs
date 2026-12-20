@@ -193,7 +193,10 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
             .and_then(|v| v.parse().ok())
             .unwrap_or(default)
     };
-    let (n, folders) = (env("KSIC_BENCH_NOTES", 5000), env("KSIC_BENCH_FOLDERS", 100));
+    let (n, folders) = (
+        env("KSIC_BENCH_NOTES", 5000),
+        env("KSIC_BENCH_FOLDERS", 100),
+    );
     let temp = tempfile::tempdir().expect("vault");
     let state = tempfile::tempdir().expect("state");
     for i in 0..n {
@@ -337,7 +340,10 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
     let t = Instant::now();
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
-            assert!(shell.garden_grab(start, rem, cx), "the top bed is picked up");
+            assert!(
+                shell.garden_grab(start, rem, cx),
+                "the top bed is picked up"
+            );
         });
         window.render_frame(cx);
     })
@@ -348,7 +354,9 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
     for k in 1..=12 {
         let to = point(start.x, start.y - px(2. * dy * k as f32));
         let before = cx
-            .update_window(handle, |_, _, cx| shell.read(cx).garden_view().map(|v| v.cells()[top]))
+            .update_window(handle, |_, _, cx| {
+                shell.read(cx).garden_view().map(|v| v.cells()[top])
+            })
             .expect("cells");
         let t = Instant::now();
         cx.update_window(handle, |_, window, cx| {
@@ -358,7 +366,9 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
         .expect("carry");
         steps.push(t.elapsed());
         let after = cx
-            .update_window(handle, |_, _, cx| shell.read(cx).garden_view().map(|v| v.cells()[top]))
+            .update_window(handle, |_, _, cx| {
+                shell.read(cx).garden_view().map(|v| v.cells()[top])
+            })
             .expect("cells");
         moved += usize::from(before != after);
     }
@@ -374,7 +384,10 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("drop");
-    println!("drop + frame (re-centre, queue the save): {:?}", t.elapsed());
+    println!(
+        "drop + frame (re-centre, queue the save): {:?}",
+        t.elapsed()
+    );
     cx.run_until_parked();
     println!("RssAnon at the end: {} KiB", rss_anon_kib());
 }

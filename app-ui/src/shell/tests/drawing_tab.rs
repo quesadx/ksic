@@ -630,7 +630,10 @@ fn a_drawing_exports_to_png_beside_itself_and_never_replaces_an_export(cx: &mut 
     })
     .expect("export twice");
     // The export call returns at once; the render and the files come from a background job.
-    assert!(!temp.path().join("pic.png").exists(), "not written on the calling thread");
+    assert!(
+        !temp.path().join("pic.png").exists(),
+        "not written on the calling thread"
+    );
     cx.run_until_parked();
 
     for name in ["pic.png", "pic 2.png"] {

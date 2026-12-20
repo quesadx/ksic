@@ -3,7 +3,7 @@
 use super::*;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
@@ -276,7 +276,7 @@ impl Garden {
         let mut plants = Vec::new();
         let mut beds = Vec::new();
         for (folder, mut bed) in folders {
-            bed.sort_by(|a, b| plant_order(a, b));
+            bed.sort_by(plant_order);
             let start = plants.len();
             let len = bed.len();
             plants.extend(bed.into_iter().map(|(_, plant)| plant));
@@ -414,7 +414,13 @@ impl Grid {
     fn near(&self, rect: &Rect) -> impl Iterator<Item = u32> + '_ {
         let (x0, y0, x1, y1) = self.span(rect);
         (x0..=x1).flat_map(move |i| {
-            (y0..=y1).flat_map(move |j| self.buckets.get(&bucket_key(i, j)).into_iter().flatten().copied())
+            (y0..=y1).flat_map(move |j| {
+                self.buckets
+                    .get(&bucket_key(i, j))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
         })
     }
 }
@@ -532,12 +538,22 @@ impl Plot {
     /// slack so rounding never lets a covered point fall outside it.
     fn margin_box(&self, margin: f32, dx: f32, dy: f32) -> Rect {
         let (cols, rows) = (self.cols as f32 + margin, self.rows as f32 + margin);
-        let corners = [(-margin, -margin), (cols, -margin), (cols, rows), (-margin, rows)]
-            .map(|(u, v)| self.at(u, v, dx, dy));
+        let corners = [
+            (-margin, -margin),
+            (cols, -margin),
+            (cols, rows),
+            (-margin, rows),
+        ]
+        .map(|(u, v)| self.at(u, v, dx, dy));
         corners.iter().fold(
             [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
             |[x0, y0, x1, y1], &(x, y)| {
-                [x0.min(x) - 1., y0.min(y) - 1., x1.max(x) + 1., y1.max(y) + 1.]
+                [
+                    x0.min(x) - 1.,
+                    y0.min(y) - 1.,
+                    x1.max(x) + 1.,
+                    y1.max(y) + 1.,
+                ]
             },
         )
     }
@@ -701,8 +717,6 @@ struct Placer<'a> {
     /// `rooms` and `held` by place, so a test reads only the beds near the cell.
     room_grid: Grid,
     held_grid: Grid,
-    /// The claim and the reach that turned the last cell down, to try first.
-    last_block: std::cell::Cell<(usize, usize)>,
     cells: Vec<Cell>,
     /// The cells round the origin, nearest first, grown a band at a time; `dead[k]` says no
     /// bed without a saved cell can stand on `ring[k]`; `at` finds a cell's `k`; `marked`
@@ -731,7 +745,6 @@ impl<'a> Placer<'a> {
             held: Vec::new(),
             room_grid: Grid::new((dx * 16., dy * 16.)),
             held_grid: Grid::new((16., 16.)),
-            last_block: std::cell::Cell::new((0, 0)),
             cells: vec![(0, 0); sizes.len()],
             ring: Vec::new(),
             dead: Vec::new(),
@@ -740,9 +753,16 @@ impl<'a> Placer<'a> {
             bands: 0,
             live: Vec::new(),
             marking: true,
-            core: reach.iter().fold([f32::MIN, f32::MIN, f32::MAX, f32::MAX], |c, r| {
-                [c[0].max(r[0]), c[1].max(r[1]), c[2].min(r[2]), c[3].min(r[3])]
-            }),
+            core: reach
+                .iter()
+                .fold([f32::MIN, f32::MIN, f32::MAX, f32::MAX], |c, r| {
+                    [
+                        c[0].max(r[0]),
+                        c[1].max(r[1]),
+                        c[2].min(r[2]),
+                        c[3].min(r[3]),
+                    ]
+                }),
         }
     }
 
@@ -755,37 +775,22 @@ impl<'a> Placer<'a> {
     /// `free` for any bed shape: `size` and `reach` are the bed's, `cell` its top corner.
     fn clear_for(&self, size: (usize, usize), reach: &Rect, cell: Cell, given: bool) -> bool {
         let mine = claim(cell, size);
-        // Cells are tried in ring order, so the bed that blocked the last cell most likely
-        // blocks this one: ask it before the grid. Almost every cell tried is blocked.
-        let (held, room) = self.last_block.get();
-        if self.held.get(held).is_some_and(|other| !clear(&mine, other)) {
-            return false;
-        }
         let span = mine.map(|v| v as f32);
-        if let Some(other) = self
+        if self
             .held_grid
             .near(&span)
-            .find(|&other| !clear(&mine, &self.held[other as usize]))
+            .any(|other| !clear(&mine, &self.held[other as usize]))
         {
-            self.last_block.set((other as usize, room));
             return false;
         }
         if given {
             return true;
         }
         let reach = reach_at(reach, cell, self.dx, self.dy);
-        if self.rooms.get(room).is_some_and(|other| overlaps(other, &reach)) {
-            return false;
-        }
-        if let Some(other) = self
+        !self
             .room_grid
             .near(&reach)
-            .find(|&other| overlaps(&self.rooms[other as usize], &reach))
-        {
-            self.last_block.set((held, other as usize));
-            return false;
-        }
-        true
+            .any(|other| overlaps(&self.rooms[other as usize], &reach))
     }
 
     /// The nearest cell to `start` a bed that was given a cell may stand on instead.
@@ -1264,9 +1269,7 @@ impl Layout {
                     let spot = &self.spots[position];
                     let (dx, below) = (x - spot.x, y - spot.base);
                     ((dx.abs() / slot + below.abs() / dy <= 1.)
-                        || (dx.abs() <= rem * 0.4
-                            && y >= spot.top - rem * 0.4
-                            && y <= spot.base))
+                        || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
                         .then_some(spot.index)
                 })
         })
@@ -1413,9 +1416,9 @@ impl<'a> Grove<'a> {
                 // Both back edges are lines of u = 0 and v = 0.
                 let behind = u < -0.3 || v < -0.3;
                 let clear = [0., 1.45, 2.9].iter().all(|up| {
-                    [-r, 0., r].iter().all(|side| {
-                        !plot.covers(x + side, y - r * up, self.dx, self.dy, 0.5)
-                    })
+                    [-r, 0., r]
+                        .iter()
+                        .all(|side| !plot.covers(x + side, y - r * up, self.dx, self.dy, 0.5))
                 });
                 clear || (behind && !plot.covers(x, y, self.dx, self.dy, 0.3))
             })
@@ -3395,7 +3398,9 @@ mod tests {
             "Layout::compute, every bed saved, one moved a cell (a carry step)",
             Box::new(|| {
                 step += 1;
-                carried.positions.insert(folder.clone(), (from.0 - step, from.1));
+                carried
+                    .positions
+                    .insert(folder.clone(), (from.0 - step, from.1));
                 std::hint::black_box(Layout::compute(&carried, 14., Some(base.shift)));
             }),
         );
@@ -3604,11 +3609,16 @@ mod tests {
             assert!(!plain.is_empty(), "round {round}: no trees to compare");
             let same = |a: &Vec<Tree>, b: &Vec<Tree>| {
                 a.len() == b.len()
-                    && a.iter().zip(b).all(|(a, b)| {
-                        a.x == b.x && a.y == b.y && a.r == b.r && a.pine == b.pine
-                    })
+                    && a.iter()
+                        .zip(b)
+                        .all(|(a, b)| a.x == b.x && a.y == b.y && a.r == b.r && a.pine == b.pine)
             };
-            assert!(same(&plain, &fast), "round {round}: {} vs {}", plain.len(), fast.len());
+            assert!(
+                same(&plain, &fast),
+                "round {round}: {} vs {}",
+                plain.len(),
+                fast.len()
+            );
         }
     }
 
@@ -3954,7 +3964,12 @@ mod tests {
             let layout = Layout::compute(&garden, rem, None);
             for spot in &layout.spots {
                 let (ink, room) = (&layout.plots[spot.plot].ink, spot.room(rem));
-                assert!(ink[0] <= room[0] && ink[1] <= room[1] && room[2] <= ink[2] && room[3] <= ink[3]);
+                assert!(
+                    ink[0] <= room[0]
+                        && ink[1] <= room[1]
+                        && room[2] <= ink[2]
+                        && room[3] <= ink[3]
+                );
             }
             let (slot, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
             let plain = |x: f32, y: f32| {
@@ -3971,7 +3986,11 @@ mod tests {
                 let x = jitter(round, k * 2) * layout.width;
                 let y = jitter(round, k * 2 + 1) * layout.height;
                 found += usize::from(layout.hit(x, y, rem).is_some());
-                assert_eq!(layout.hit(x, y, rem), plain(x, y), "round {round} at {x},{y}");
+                assert_eq!(
+                    layout.hit(x, y, rem),
+                    plain(x, y),
+                    "round {round} at {x},{y}"
+                );
             }
             // And on the plants themselves, where a miss would show.
             for spot in layout.spots.iter().step_by(7) {

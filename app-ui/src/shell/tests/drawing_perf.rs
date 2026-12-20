@@ -60,8 +60,15 @@ fn drawing_scale_cost(cx: &mut TestAppContext) {
     let parsed = app_draw::from_svg(&svg).expect("parses");
     println!("  from_svg alone: {:?}", t.elapsed());
     let t = Instant::now();
-    let found = parsed.scene.elements.query(&app_draw::Rect::new(0., 0., 1., 1.)).len();
-    println!("  first spatial-index query (builds the index): {:?} ({found} found)", t.elapsed());
+    let found = parsed
+        .scene
+        .elements
+        .query(&app_draw::Rect::new(0., 0., 1., 1.))
+        .len();
+    println!(
+        "  first spatial-index query (builds the index): {:?} ({found} found)",
+        t.elapsed()
+    );
     let t = Instant::now();
     let editor = Editor::new(parsed.scene);
     println!("  Editor::new alone: {:?}", t.elapsed());
@@ -89,27 +96,31 @@ fn drawing_scale_cost(cx: &mut TestAppContext) {
     );
 
     let runs = 20;
-    let measure = |cx: &mut TestAppContext, what: &str, step: &mut dyn FnMut(&mut Window, &mut App)| {
-        let mut times = Vec::new();
-        for _ in 0..runs {
-            let t = Instant::now();
-            cx.update_window(handle, |_, window, cx| {
-                step(window, cx);
-                window.render_frame(cx);
-            })
-            .expect("step");
-            times.push(t.elapsed());
-        }
-        let worst = *times.iter().max().expect("runs");
-        println!("{what}: median {:?}, worst {worst:?}", median(times));
-    };
+    let measure =
+        |cx: &mut TestAppContext, what: &str, step: &mut dyn FnMut(&mut Window, &mut App)| {
+            let mut times = Vec::new();
+            for _ in 0..runs {
+                let t = Instant::now();
+                cx.update_window(handle, |_, window, cx| {
+                    step(window, cx);
+                    window.render_frame(cx);
+                })
+                .expect("step");
+                times.push(t.elapsed());
+            }
+            let worst = *times.iter().max().expect("runs");
+            println!("{what}: median {:?}, worst {worst:?}", median(times));
+        };
     measure(cx, "steady frame", &mut |_, _| {});
     let mut k = 0;
     measure(cx, "pan 40 px + frame", &mut |_, cx| {
         k += 1;
         let sign = if k % 2 == 0 { 1. } else { -1. };
         shell.update(cx, |shell, cx| {
-            shell.drawing_editor().expect("open").pan(sign * 40., sign * 15.);
+            shell
+                .drawing_editor()
+                .expect("open")
+                .pan(sign * 40., sign * 15.);
             cx.notify();
         });
     });
@@ -133,27 +144,32 @@ fn drawing_scale_cost(cx: &mut TestAppContext) {
     println!("tiles after the zooms settled: {:?}", t.elapsed());
 
     // `op` is the editor call alone, `frame` the frame after it: where each cost sits.
-    let split = |cx: &mut TestAppContext, op: &mut dyn FnMut(&mut Editor)| -> (Duration, Duration) {
-        let mut op_time = Duration::ZERO;
-        let t = Instant::now();
-        cx.update_window(handle, |_, window, cx| {
-            shell.update(cx, |shell, cx| {
-                let t = Instant::now();
-                op(shell.drawing_editor().expect("open"));
-                op_time = t.elapsed();
-                cx.notify();
-            });
-            window.render_frame(cx);
-        })
-        .expect("op");
-        (op_time, t.elapsed().saturating_sub(op_time))
-    };
+    let split =
+        |cx: &mut TestAppContext, op: &mut dyn FnMut(&mut Editor)| -> (Duration, Duration) {
+            let mut op_time = Duration::ZERO;
+            let t = Instant::now();
+            cx.update_window(handle, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let t = Instant::now();
+                    op(shell.drawing_editor().expect("open"));
+                    op_time = t.elapsed();
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            })
+            .expect("op");
+            (op_time, t.elapsed().saturating_sub(op_time))
+        };
     let show = |what: &str, (op, frame): (Duration, Duration)| {
         println!("{what}: editor {op:?}, then the frame {frame:?}");
     };
     // The same gesture three ways: everything selected, one shape, and a marquee of about a
     // hundred, each dragged ten moves, released, then undone.
-    for (name, how) in [("everything", 0), ("one shape", 1), ("a marquee of ~100", 2)] {
+    for (name, how) in [
+        ("everything", 0),
+        ("one shape", 1),
+        ("a marquee of ~100", 2),
+    ] {
         // Reset the view so the board fills the pane, and let its tiles settle.
         show(
             &format!("{name}: select"),
@@ -277,11 +293,23 @@ fn drawing_scale_cost(cx: &mut TestAppContext) {
             }),
         );
         cx.run_until_parked();
-        show(&format!("{name}: undo the resize"), split(cx, &mut |editor| editor.undo()));
-        show(&format!("{name}: undo the move"), split(cx, &mut |editor| editor.undo()));
+        show(
+            &format!("{name}: undo the resize"),
+            split(cx, &mut |editor| editor.undo()),
+        );
+        show(
+            &format!("{name}: undo the move"),
+            split(cx, &mut |editor| editor.undo()),
+        );
         cx.run_until_parked();
-        show(&format!("{name}: redo"), split(cx, &mut |editor| editor.redo()));
-        show(&format!("{name}: undo again"), split(cx, &mut |editor| editor.undo()));
+        show(
+            &format!("{name}: redo"),
+            split(cx, &mut |editor| editor.redo()),
+        );
+        show(
+            &format!("{name}: undo again"),
+            split(cx, &mut |editor| editor.undo()),
+        );
         cx.run_until_parked();
     }
     println!("RssAnon after the edits: {} KiB", rss_anon_kib());
@@ -313,6 +341,9 @@ fn drawing_scale_cost(cx: &mut TestAppContext) {
     .expect("png");
     println!("export PNG (call, UI thread): {:?}", t.elapsed());
     cx.run_until_parked();
-    let png = std::fs::metadata(temp.path().join("board.png")).map_or(0, |m| m.len());
-    println!("PNG written: {png} bytes; RssAnon at the end: {} KiB", rss_anon_kib());
+    let png = fs::metadata(temp.path().join("board.png")).map_or(0, |m| m.len());
+    println!(
+        "PNG written: {png} bytes; RssAnon at the end: {} KiB",
+        rss_anon_kib()
+    );
 }

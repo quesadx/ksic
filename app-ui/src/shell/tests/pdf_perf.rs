@@ -43,10 +43,12 @@ fn until_visible_ready(
             .expect("frame");
         let ready = cx.update(|cx| {
             let shell = shell.read(cx);
-            shell
-                .pdf
-                .visible_range("bench.pdf")
-                .is_some_and(|range| !range.is_empty() && range.into_iter().all(|page| shell.pdf.has_image("bench.pdf", page)))
+            shell.pdf.visible_range("bench.pdf").is_some_and(|range| {
+                !range.is_empty()
+                    && range
+                        .into_iter()
+                        .all(|page| shell.pdf.has_image("bench.pdf", page))
+            })
         });
         if ready {
             return (t.elapsed(), frames);
@@ -61,7 +63,9 @@ fn pdf_scale_cost(cx: &mut TestAppContext) {
     let source = std::env::var("KSIC_BENCH_PDF").expect("KSIC_BENCH_PDF=<a PDF>");
     let temp = fixture_vault();
     fs::copy(&source, temp.path().join("bench.pdf")).expect("copy the PDF");
-    let file_bytes = fs::metadata(temp.path().join("bench.pdf")).expect("size").len();
+    let file_bytes = fs::metadata(temp.path().join("bench.pdf"))
+        .expect("size")
+        .len();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
@@ -76,7 +80,10 @@ fn pdf_scale_cost(cx: &mut TestAppContext) {
     let (_, frames) = until_visible_ready(handle, &shell, cx);
     let pages = cx.update(|cx| shell.read(cx).pdf.page_count("bench.pdf").unwrap_or(0));
     println!("{pages} pages, {file_bytes} bytes");
-    println!("open to the first page on screen: {:?} ({frames} frames)", t.elapsed());
+    println!(
+        "open to the first page on screen: {:?} ({frames} frames)",
+        t.elapsed()
+    );
     println!(
         "RssAnon: {rss_start} KiB before, {} KiB with the first page up (cache {} bytes)",
         rss_anon_kib(),

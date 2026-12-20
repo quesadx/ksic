@@ -1268,7 +1268,12 @@ mod tests {
         let mut cache = PageCache::default();
         let key = |page, level| PageKey { page, level };
         for level in 0..MAX_CACHED_PAGES as i32 + 4 {
-            cache.put_with_bytes(key(0, level), Arc::new(RenderImage::new(Vec::new())), 1, &(0..0));
+            cache.put_with_bytes(
+                key(0, level),
+                Arc::new(RenderImage::new(Vec::new())),
+                1,
+                &(0..0),
+            );
         }
         assert!(cache.entries.len() <= MAX_CACHED_PAGES);
         assert!(cache.contains(key(0, MAX_CACHED_PAGES as i32 + 3)));
@@ -1276,7 +1281,12 @@ mod tests {
         // Touching an old page keeps it across the next insert.
         cache.insert_dummy(key(1, 0), 1);
         assert!(cache.contains(key(1, 0)));
-        cache.put_with_bytes(key(2, 0), Arc::new(RenderImage::new(Vec::new())), 1, &(0..0));
+        cache.put_with_bytes(
+            key(2, 0),
+            Arc::new(RenderImage::new(Vec::new())),
+            1,
+            &(0..0),
+        );
         assert!(cache.contains(key(1, 0)));
         // A single oversized entry evicts everything, including older pages.
         let mut bytes = PageCache::default();
@@ -1299,8 +1309,13 @@ mod tests {
         for page in 0..3 {
             cache.put_with_bytes(key(page, 4), dummy(), big, &visible);
         }
-        assert!(cache.contains(key(0, 4)) && cache.contains(key(1, 4)) && cache.contains(key(2, 4)));
-        assert!(!cache.contains(key(9, 0)), "the page that is not on screen goes first");
+        assert!(
+            cache.contains(key(0, 4)) && cache.contains(key(1, 4)) && cache.contains(key(2, 4))
+        );
+        assert!(
+            !cache.contains(key(9, 0)),
+            "the page that is not on screen goes first"
+        );
         assert!(cache.bytes > MAX_CACHE_BYTES);
         // The wanted level replaces the older one of a page on screen, not just ages it.
         cache.put_with_bytes(key(1, 5), dummy(), big, &visible);
