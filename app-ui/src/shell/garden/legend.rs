@@ -187,6 +187,7 @@ fn paint_specimen(
                 cols: 1,
                 rows: 1,
                 count: 2,
+                first_spot: 0,
                 seed: 11,
             };
             let mut soil = Soil::new();
