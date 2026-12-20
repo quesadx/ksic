@@ -4,7 +4,7 @@
 
 **0.1.4-preview is released** ([M57-001](tasks/M57-001-release-0.1.4.md)): 375 themes and
 the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27); M61-006 made a Garden carry step 31x and a first layout 5x to 80x cheaper, took 22 MB off its first open at 50,000 notes,
-moved a big drawing's export off the UI thread (2.5 s to 8 ms) and fixed a PDF cache livelock (Run 28). Ships
+moved a big drawing's export off the UI thread (2.5 s to 8 ms) and fixed a PDF cache livelock (Run 28); M61-011 cut the web bundle by 45% and put every number behind `scripts/budget.sh` (Run 29). Ships
 as a Nix build and a Flatpak ([M46-001](tasks/M46-001-release-packaging.md)).
 
 ksic is notes, a plain `.ics` calendar whose events link to notes, the Garden, drawings,
@@ -65,8 +65,10 @@ new `todo` task.
    [M61-028](tasks/M61-028-garden-carry-wood.md) (the wood on a 50,000-note carry), [M61-029](tasks/M61-029-drawing-frames-without-tiles.md)
    (frames with no tiles after a drag, undo or zoom on a big board), [M61-030](tasks/M61-030-pdf-file-held-while-hidden.md)
    (a hidden big PDF holds its file).
-6. [M61-011](tasks/M61-011-web-and-gate.md) — web bundle size and load, then budgets and a
-   regression gate (last).
+6. [M61-011](tasks/M61-011-web-and-gate.md) — **done**: the web bundle 45.0 -> 24.9 MB (brotli 9.6 -> 7.2 MB, a cold
+   load at 10 Mbit/s 9.1 -> 6.6 s, renderer memory -110 MB), and `scripts/budget.sh` holds every headline number behind a
+   budget (PERFORMANCE.md "Budgets", Run 29). Left over: [M61-031](tasks/M61-031-web-bundle-dependency-weight.md).
+   **The six campaign tasks are done.** Misses stay filed with numbers (M61-017 to M61-031); the claims in the README remain measured numbers only.
 
 Then, in this order:
 
@@ -106,6 +108,9 @@ Backlog, unscheduled (each needs a task file before work starts):
 - **New phase.** When "Next" is empty, write the next batch of task files and list them
   here. A phase is a group of related tasks with a one-line gate; it gets one row in the
   history when done.
+- **Budgets.** Every headline number has a budget in [PERFORMANCE.md](PERFORMANCE.md) "Budgets", checked by
+  `scripts/budget.sh` (`size` runs in `check.sh`). A release task runs `scripts/budget.sh all` and records the output;
+  a change that moves a number records the new measurement and moves the budget in the same task.
 - **Decisions** are one file each in [decisions/](decisions/README.md). A stack change
   needs a `proposed` ADR and the user's sign-off first.
 - **Bigger plans** that span several tasks may get a file while they run; it moves to

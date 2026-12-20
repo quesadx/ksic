@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 28 is the
+Append-only record of measured performance work, the newest runs first (Run 29 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,113 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Budgets (M61-011)
+
+Each headline metric has a budget: the value measured when it was set plus a margin for noise, so a pass means
+"not worse than the recorded win". `scripts/budget.sh` checks them and exits 1 when one is over. A budget moves only in a
+task that records the new measurement here; never raise one to make a change pass. `size` runs in `check.sh` (it is
+deterministic and skips an artifact that is not built); `probes` and `perf` need a release build, a GPU and sway, so they
+are a manual pre-release step: every release task runs `scripts/budget.sh all` and records the output (PLAN.md,
+"How work is done").
+
+| Metric | Budget | Measured (Run, date) | Margin | Checked by |
+|---|---:|---:|---|---|
+| Launch to first frame, 5-note vault | 45 ms | 37 ms (Run 24, re-run in Run 29) | +22% | `budget.sh perf` (median of 5) |
+| Idle `RssAnon` | 10.0 MB | 9.3 MB | +7% | `budget.sh perf` |
+| CPU, first 6 s | 65 ms | 50 ms | +30% | `budget.sh perf` |
+| Idle wake-ups | 7 /s | 6 /s | +1 | `budget.sh perf` |
+| Stripped desktop binary | 58.5 MB | 57.4 MB | +2% | `budget.sh size` (in `check.sh`) |
+| Keystroke, 20 KB note (edit + frame) | 1.8 ms | 1.42-1.43 ms | +25% | `budget.sh probes` |
+| Keystroke, 200 KB note (edit + frame) | 8.0 ms | 6.67-6.77 ms | +19% | `budget.sh probes` |
+| Garden carry one cell + frame, 5,000 notes | 4.0 ms | 3.03-3.25 ms | +23% | `budget.sh probes` |
+| Web wasm, raw | 26.0 MB | 24.92 MB | +4% | `budget.sh size` |
+| Web wasm, brotli -q 11 | 7.6 MB | 7.16 MB | +6% | `budget.sh size` |
+| Web JS glue, raw | 190 KB | 174 KB | +9% | `budget.sh size` |
+
+The probes row numbers are the release profile with LTO off and 16 codegen units (the shipped fat-LTO numbers in the
+README are about 25% lower: 1.1 and 4.8 ms); the budget is against what the script measures. The three probe values
+were read in three runs, spread under 2%.
+
+Surfaces with a recorded budget that has no script yet (they need a vault fixture a script would have to build): the
+50,000-note Garden carry (25 ms, not met, M61-028), a 50,000-shape drawing frame (40 ms, not met, M61-029), the calendar
+load and reminder poll (Run 27: 10 and 4 ms at 330 files), the first index (Run 26) and the PDF open (Run 28). Their
+probes stay `#[ignore]`d in the tree; the commands are in their runs.
+
+## Run 29 - 2026-12-20 (task M61-011): the web bundle, and the budgets
+
+Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U (12 threads), 14 GB, Rust 1.100.0, wasm-bindgen 0.2.130, Chromium 158.0.8127.88
+(Firefox is not installed here, so it was not measured). Bundle sizes are exact. Load figures come from a one-off Chromium
+probe kept out of the tree (headless, `--enable-unsafe-swiftshader`, a local server answering brotli -q 9 with
+`Cache-Control: max-age=3600`, DevTools protocol): **cold** is a fresh profile, **warm** is the second load in the same
+profile (HTTP cache plus V8's code cache); medians of 5. "Ready" is `run()` returned and the `<canvas>` exists (the text is
+in a canvas, so the page cannot tell more); "graphics up" is the app's own `Browser graphics initialized` console line, the
+nearest thing to a first frame. A headless screenshot of the WebGPU canvas is blank in this setup for every variant, so no
+pixel was compared: equivalence is the same 44 console lines and the same error count (the favicon 404) from each build,
+after 400 pointer moves. "Throttled" is the DevTools network emulation at 10 Mbit/s and 20 ms. Memory is the renderer's
+`RssAnon`. "Pointer moves" is the renderer's `ScriptDuration` for 400 `mouseMoved` events 16 ms apart (wasm on the main
+thread; the GPU is another process). A cold release build is 8 min 39 s at opt-level 3, 5 min 45 s at `z`.
+
+```
+scripts/build-web.sh --release         # after: opt-level z, no name section
+node webload.mjs <dir> 5 [kbps]        # the probe (not in the tree)
+```
+
+Where the 45.0 MB of the opt-level 3 bundle went (twiggy, by crate; the names section made this possible and is what the
+release bundle no longer ships): the function-name section 6.09 MB (13.5%), `.rodata` 7.85 MB (17.4%; our own assets are about
+1 MB of it: four IBM Plex faces 0.85 MB, the themes 18 KB, the sample vault), and code 30.97 MB, of which gpui 3.90, core 3.04,
+`app_ui` 2.52, gpui_base 1.90, gpui_component 1.33, naga 1.05, alloc 0.82, read_fonts 0.73, harfrust 0.66, wgpu_core 0.64,
+skrifa 0.56, hashbrown 0.50, zorite_editor 0.49, hayro_syntax 0.49, regex_automata 0.46, zune_jpeg 0.46 MB. The icons are
+7.3 MB on disk in 1,830 files, fetched one by one on demand, so not in the first load.
+
+| Bundle | wasm raw | gzip -9 | brotli -q 11 | wire (brotli -q 9) |
+|---|---:|---:|---:|---:|
+| Before: opt-level 3, names kept (36.4 MB in M34-004) | 45.04 MB | 14.52 MB | 9.57 MB | 11.10 MB |
+| Names and producers sections removed | 38.95 MB | 13.62 MB | 9.15 MB | |
+| + opt-level `s` | 28.81 MB | 10.92 MB | 7.77 MB | 8.82 MB |
+| **+ opt-level `z` (kept)** | **24.92 MB** | **9.66 MB** | **7.16 MB** | **8.03 MB** |
+
+| Load, Chromium (median of 5) | before | names off | `s` | `z` (kept) |
+|---|---:|---:|---:|---:|
+| Cold, ready, loopback | 366 ms | 363 ms | 342 ms | **334 ms** |
+| Cold, graphics up, loopback | 462 ms | 455 ms | 446 ms | **428 ms** |
+| Warm, ready | 274 ms | 248 ms | 205 ms | **185 ms** |
+| Warm, graphics up | 301 ms | 273 ms | 224 ms | **193 ms** |
+| **Cold, ready, 10 Mbit/s** | 9,090 ms | 8,725 ms | 7,256 ms | **6,619 ms** (-27%) |
+| Renderer `RssAnon`, cold / warm | 315 / 235 MB | 297 / 228 MB | 264 / 214 MB | **206 / 222 MB** |
+| Pointer moves, 400 (script ms) | 279 | 280 | 292 | 317 (+14%) |
+
+What was kept: `--remove-name-section --remove-producers-section` on `wasm-bindgen` for release (a wasm panic then names
+`wasm-function[N]` in the console; dev builds keep the names), and `opt-level="z"` for the web build only, set in
+`scripts/build-web.sh` with `--config`, so the desktop release stays at 3 and `Cargo.toml` is unchanged. The cost is one
+number: the main thread spends 14% more per pointer move (0.80 ms against 0.70 ms), well inside a frame; typing and the
+Garden in the browser were not measured, and the web build is a demo. No `unsafe`, dependency, pin or vendored crate changed.
+
+Tried and rejected, with the number: **`wasm-opt`** (binaryen 133, not in the dev shell, so it would need an addition there):
+-O2 on the opt-level 3 bundle is 37.2 MB raw but 9.27 MB brotli (+1.4% over just stripping the names, 9.15), and -Oz on the
+`z` bundle is 22.4 MB raw but 7.28 MB brotli (+1.7% over 7.16): it shrinks the file on disk and grows what travels, and
+takes 21 to 42 s. **`opt-level="s"`** is 3.9 MB raw and 0.6 MB brotli larger than `z` for 5% less pointer-move time; `z` kept
+because the goal is load and memory.
+
+Not done, filed: the 6.8 MB of `.rodata` that is not ours (syntect grammars, Unicode and font tables in the pinned
+dependencies) and the 31 MB of code behind it need a feature cut in `gpui-kit`, a stack change that needs a decision record
+([M61-031](tasks/M61-031-web-bundle-dependency-weight.md)). Firefox and the real-GPU load were not measured.
+
+### The gate
+
+`scripts/budget.sh` (above). Re-check, `scripts/budget.sh all` on this branch, desktop code unchanged since Run 28:
+
+| Check | Value | Budget |
+|---|---:|---:|
+| Launch to first frame | 37 ms | 45 |
+| `RssAnon` | 9.3 MB | 10.0 |
+| CPU, first 6 s | 50 ms | 65 |
+| Wake-ups | 6 /s | 7 |
+| Stripped binary | 57.4 MB | 58.5 |
+| Keystroke 20 KB / 200 KB | 1.43 / 6.67 ms | 1.8 / 8.0 |
+| Garden carry, 5,000 notes | 3.25 ms | 4.0 |
+
+The gate fails as intended: `WASM_RAW_BUDGET=1 scripts/budget.sh size` prints `OVER` and exits 1.
 
 ## Run 28 - 2026-12-20 (task M61-006): the Garden, big drawings and the PDF viewer
 

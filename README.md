@@ -299,7 +299,7 @@ The workspace also runs in a browser (D-0058, work in progress: a sample vault t
 
 ```sh
 run-web                    # build the bundle and serve http://localhost:8765/
-run-web --release          # the optimised 36 MB build (about 15 minutes cold)
+run-web --release          # the optimised 25 MB build (7 MB over the wire; about 6 minutes cold)
 KSIC_NEXTCLOUD_URL=https://cloud.example.com run-web   # also forward /dav/ to your Nextcloud
 ```
 

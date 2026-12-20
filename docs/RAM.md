@@ -5,6 +5,22 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 21 - 2026-12-20 (task M61-011): the browser build's renderer holds 110 MB less
+
+Chromium 158, headless with software WebGPU, same host and method as PERFORMANCE.md Run 29: the renderer process's `RssAnon`
+read 3 s after the app's `Browser graphics initialized` line, a fresh profile (cold) or the second load (warm), median of 5.
+The memory is mostly the compiled wasm module and its linear memory, so it follows the bundle.
+
+| Build | cold | warm |
+|---|---:|---:|
+| opt-level 3, names kept (45.0 MB wasm) | 315 MB | 235 MB |
+| names and producers sections removed (38.9 MB) | 297 MB | 228 MB |
+| + opt-level `s` (28.8 MB) | 264 MB | 214 MB |
+| **+ opt-level `z` (24.9 MB, kept)** | **206 MB** | **222 MB** |
+
+-109 MB cold (-35%); warm is -13 MB (the V8 code cache is a different cost). Not measured: the heap after a long session,
+Firefox, and the memory of a large note in the browser. The desktop's idle `RssAnon` is unchanged at 9.3 MB (budget 10.0).
+
 ## Run 20 - 2026-12-20 (task M61-006): the Garden's first open held 22 MB too much at 50,000 notes
 
 Same host as Run 19. Probes (ignored, in the tree): `garden_scale_cost` with `KSIC_BENCH_NOTES` and `KSIC_BENCH_FOLDERS`,

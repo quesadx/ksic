@@ -11,7 +11,9 @@ profile=debug
 flags=(--config profile.dev.debug=0 --config profile.dev.opt-level=1)
 if [ "${1:-}" = "--release" ]; then
     profile=release
-    flags=(--release)
+    # opt-level z for the browser only: -45% wasm (45.0 -> 24.9 MB), -25% brotli, -110 MB renderer
+    # memory, +15% main-thread time per pointer move (PERFORMANCE.md Run 29). The desktop stays at 3.
+    flags=(--release --config 'profile.release.opt-level="z"')
 fi
 out=target/web
 
@@ -21,7 +23,11 @@ cargo rustc -p app-web --target wasm32-unknown-unknown "${flags[@]}" \
 
 rm -rf "$out"
 mkdir -p "$out/assets"
-wasm-bindgen --target web --no-typescript --out-dir "$out/pkg" --out-name ksic \
+# The release bundle drops the function-name section (6.1 MB of 45.0, PERFORMANCE.md Run 29);
+# a panic then shows wasm-function[N] in the console. Dev builds keep the names.
+strip=()
+[ "$profile" = release ] && strip=(--remove-name-section --remove-producers-section)
+wasm-bindgen --target web --no-typescript --out-dir "$out/pkg" --out-name ksic "${strip[@]}" \
     "target/wasm32-unknown-unknown/$profile/app_web.wasm"
 cp app-web/www/index.html "$out/"
 

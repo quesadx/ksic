@@ -55,4 +55,8 @@ if grep -rn 'std::fs' app-core app-runtime app-calendar app-ui --include='*.rs' 
     exit 1
 fi
 
+echo "==> size budgets (M61-011)"
+# Built artifacts only; the speed budgets are a manual pre-release step: scripts/budget.sh all.
+./scripts/budget.sh size
+
 echo "all checks passed"
