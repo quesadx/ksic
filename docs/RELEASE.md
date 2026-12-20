@@ -1,3 +1,46 @@
+# Release note — 0.1.5-preview
+
+**Faster, lighter, and measured.** No new screens: this release is the performance
+campaign. Idle start is 37 ms (0.1.4: 61 ms), idle private memory 9.3 MB (9.9), and the
+big cases below are 5 to 65 times cheaper. Every number is from the release build,
+reproducible with `scripts/perf.sh` and the probes in `docs/PERFORMANCE.md`.
+
+- **Starts in 37 ms.** The system font scan no longer runs before the first frame. The
+  first note that shows Japanese, emoji or another script the bundled fonts lack pays one
+  scan of about 20 ms.
+- **Big notes use less memory.** A 1 MB note of unique lines opens at +46 MB (it was +97
+  MB), and typing in it is 11% faster.
+- **A big vault indexes in half the time.** The first index of 5,000 notes is 50% faster,
+  a file-watcher batch 50% and a rescan with no changes 28%.
+- **The calendar loads 25 times faster and polls reminders 65 times cheaper**: a 330-file
+  calendar went from 277 to 10 ms, 5,500 files from 4.7 s to 0.2 s, and it holds 5 to 7
+  times less memory.
+- **The Garden scales.** Carrying a bed at 50,000 notes takes 25 ms (it was 781 ms), the
+  first layout 80 ms in the background (it was 6.4 s), and the first open holds 22 MB less.
+  At 5,000 notes a carry step is 3 ms.
+- **Big drawings no longer freeze the window**: a PNG or SVG export of 50,000 shapes
+  returns in 8 ms (it was 2.5 s) and a drawing's file is parsed in the background.
+- **PDF fix.** A deck zoomed in far enough that two pages stayed on screen could
+  re-render forever; it now settles.
+- **The web demo is 45% smaller**: 25 MB (7 MB over the wire), a cold load at 10 Mbit/s
+  of 6.6 s (it was 9.1 s), and 110 MB less browser memory.
+- **Budgets.** `scripts/budget.sh` fails when start, memory, CPU, wake-ups, binary size,
+  typing, the Garden or the web bundle goes over a recorded budget.
+
+Known limits, each with a task: a 50,000-note Garden carry is still over one frame, a
+50,000-shape drawing drag takes 40 ms, the first index of 50,000 notes takes about a
+minute, and a big PDF that is hidden still holds its file in memory.
+
+No change to your files or settings.
+
+## Install
+
+- **Nix:** `nix run github:quesadx/ksic`, or `nix run github:quesadx/ksic#gl` off NixOS.
+- **No Nix:** download `ksic-preview-0.1.5-x86_64.flatpak` below, then
+  `flatpak install --user ./ksic-preview-0.1.5-x86_64.flatpak`.
+
+Still a raw preview: back up your vault. Not included: sync, an updater.
+
 # Release note — 0.1.4-preview
 
 **375 themes.** ksic is no longer one dark and one light: pick any of 373 base16 colour

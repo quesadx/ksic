@@ -2,8 +2,9 @@
 
 ## Where we are
 
-**0.1.4-preview is released** ([M57-001](tasks/M57-001-release-0.1.4.md)): 375 themes and
-the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27); M61-006 made a Garden carry step 31x and a first layout 5x to 80x cheaper, took 22 MB off its first open at 50,000 notes,
+**0.1.5-preview is released** ([M62-001](tasks/M62-001-release-0.1.5.md), PERFORMANCE.md Run 30): the performance campaign.
+It follows 0.1.4-preview ([M57-001](tasks/M57-001-release-0.1.4.md): 375 themes and the instant picker, 61 ms to first
+frame, 9.9 MB idle, Run 22). The campaign: M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27); M61-006 made a Garden carry step 31x and a first layout 5x to 80x cheaper, took 22 MB off its first open at 50,000 notes,
 moved a big drawing's export off the UI thread (2.5 s to 8 ms) and fixed a PDF cache livelock (Run 28); M61-011 cut the web bundle by 45% and put every number behind `scripts/budget.sh` (Run 29). Ships
 as a Nix build and a Flatpak ([M46-001](tasks/M46-001-release-packaging.md)).
 
@@ -167,5 +168,7 @@ Every phase below is done. The task files are the evidence.
 | M55 | Custom themes: 373 bundled base16 schemes and user files, live-preview picker, welcome step, Create a theme guide | 2026-12-18 |
 | M56 | Instant theme picker | 2026-12-18 |
 | M57 | Release 0.1.4-preview, 375 themes | 2026-12-18 |
+| M61 | Ultra performance campaign: start 61 -> 37 ms, big notes, first index, calendar, Garden, drawings, PDF, web bundle -45%, budgets and `scripts/budget.sh` | 2026-12-20 |
+| M62 | Release 0.1.5-preview, the performance campaign | 2026-12-20 |
 
 Finished plans and spikes are in [archive/](archive/).

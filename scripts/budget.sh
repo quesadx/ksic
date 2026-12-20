@@ -4,7 +4,7 @@
 #   scripts/budget.sh size      stripped desktop binary and the web bundle, from the built artifacts
 #   scripts/budget.sh probes    typing and Garden-carry probes (headless frames, release, a few minutes)
 #   scripts/budget.sh perf [n]  scripts/perf.sh: start, memory, CPU, wake-ups (needs sway and a GPU; n runs, default 5)
-#   scripts/budget.sh all       the three above
+#   scripts/budget.sh all       the three above (size last: perf builds the shipped binary)
 #
 # Budgets are the value measured when the budget was set plus a margin for noise, so a pass means
 # "not worse than the recorded win", not "as good as the best run". A budget moves only in a task
@@ -58,14 +58,15 @@ probes() {
     local out
     # Release without LTO and with 16 codegen units, as in PERFORMANCE.md Run 28: the same probe
     # code as the shipped build, minus the link time. Numbers are medians inside one process.
-    export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 MALLOC_ARENA_MAX=1
-    out="$(KSIC_BENCH_SIZES=20000,200000 cargo test --release -q -p app-ui --lib typing_frame_cost -- --ignored --nocapture --test-threads=1 2>&1)" || { echo "$out" | tail -20; exit 1; }
+    # Set per command, not exported: perf.sh builds the shipped (fat LTO) binary in the same run.
+    local lite=(env CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 MALLOC_ARENA_MAX=1)
+    out="$("${lite[@]}" KSIC_BENCH_SIZES=20000,200000 cargo test --release -q -p app-ui --lib typing_frame_cost -- --ignored --nocapture --test-threads=1 2>&1)" || { echo "$out" | tail -20; exit 1; }
     for size in 20000 200000; do
         v="$(echo "$out" | awk -v s="$size" '$1 == s && /keystroke/ { print $NF }' | to_ms)"
         [ -n "$v" ] || { echo "budget.sh: no keystroke line for $size B" >&2; exit 1; }
         check "keystroke in a $((size / 1000)) KB note (edit + frame)" "$v" "$(if [ "$size" = 20000 ]; then echo 1.8; else echo 8.0; fi)" ms
     done
-    out="$(KSIC_BENCH_NOTES=5000 KSIC_BENCH_FOLDERS=100 cargo test --release -q -p app-ui --lib garden_scale_cost -- --ignored --nocapture --test-threads=1 2>&1)" || { echo "$out" | tail -20; exit 1; }
+    out="$("${lite[@]}" KSIC_BENCH_NOTES=5000 KSIC_BENCH_FOLDERS=100 cargo test --release -q -p app-ui --lib garden_scale_cost -- --ignored --nocapture --test-threads=1 2>&1)" || { echo "$out" | tail -20; exit 1; }
     v="$(echo "$out" | awk '/^carry step \+ frame:/ { v = $6; sub(/,$/, "", v); print v }' | to_ms)"
     [ -n "$v" ] || { echo "budget.sh: no Garden carry line" >&2; exit 1; }
     check "Garden: carry one cell + frame, 5,000 notes" "$v" 4.0 ms
@@ -87,7 +88,7 @@ case "$mode" in
     size) size ;;
     probes) probes ;;
     perf) perf "${2:-5}" ;;
-    all) size; probes; perf "${2:-5}" ;;
+    all) probes; perf "${2:-5}"; size ;;  # perf.sh builds the shipped binary that size measures
     *) echo "usage: budget.sh size|probes|perf [runs]|all" >&2; exit 2 ;;
 esac
 [ "$fail" = 0 ] || { echo "budget.sh: a budget is over; see PERFORMANCE.md Budgets" >&2; exit 1; }

@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 29 is the
+Append-only record of measured performance work, the newest runs first (Run 30 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -53,6 +53,29 @@ Surfaces with a recorded budget that has no script yet (they need a vault fixtur
 50,000-note Garden carry (25 ms, not met, M61-028), a 50,000-shape drawing frame (40 ms, not met, M61-029), the calendar
 load and reminder poll (Run 27: 10 and 4 ms at 330 files), the first index (Run 26) and the PDF open (Run 28). Their
 probes stay `#[ignore]`d in the tree; the commands are in their runs.
+
+## Run 30 - 2026-12-20 (task M62-001): 0.1.5-preview re-measured
+
+Same host and method as Run 22: `scripts/budget.sh all 5` on the fat-LTO release build of the version-bumped branch (rust 1.100.0,
+`gpui-kit` 0.13.0), private headless sway, medians of 5.
+
+| | 0.1.4-preview (Run 22) | 0.1.5-preview | Budget |
+|---|---:|---:|---:|
+| Launch to first frame | 61 ms | **37 ms** | 45 |
+| `RssAnon` | 9.9 MB | **9.3 MB** | 10.0 |
+| Total resident | | 77.4 MB | |
+| Threads | | 21 | |
+| CPU, first 6 s | | 50 ms | 65 |
+| Idle wake-ups | 6 /s | 6 /s | 7 |
+| Stripped binary | | 57.4 MB | 58.5 |
+| Keystroke 20 KB / 200 KB (LTO off) | | 1.44 / 7.03 ms | 1.8 / 8.0 |
+| Garden carry, 5,000 notes (LTO off) | | 3.32 ms | 4.0 |
+| Web wasm raw / brotli | | 24.92 / 7.16 MB | 26.0 / 7.6 |
+
+The README table already carried these values (Run 24); nothing moved. Two script bugs found by this run and fixed in the
+release commit: `probes` exported the LTO-off cargo settings, so the `perf` step that follows rebuilt the app unoptimised
+(69.4 MB binary, 40 ms start, 9.5 MB, 60 ms CPU; the `size` budget correctly said OVER), and `all` measured the binary
+before `perf.sh` built it. The settings are now per command and `size` runs last.
 
 ## Run 29 - 2026-12-20 (task M61-011): the web bundle, and the budgets
 
