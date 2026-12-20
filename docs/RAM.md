@@ -5,6 +5,34 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 20 - 2026-12-20 (task M61-006): the Garden's first open held 22 MB too much at 50,000 notes
+
+Same host as Run 19. Probes (ignored, in the tree): `garden_scale_cost` with `KSIC_BENCH_NOTES` and `KSIC_BENCH_FOLDERS`,
+`drawing_scale_cost` and `pdf_scale_cost` (PERFORMANCE.md Run 28), one fresh process per size, release test profile
+(LTO off), `MALLOC_ARENA_MAX=1`. `RssAnon` is read with the vault open (13.1 MB at 50,000 notes), then after the
+Garden's first open (the index is built in the process by that open, so the rows include it), then after a reload
+(two worlds at the peak: the old one is shown until the new one is laid out).
+
+| Garden | `RssAnon` after the first open, before | after | after a reload, before | after |
+|---|---:|---:|---:|---:|
+| 5,000 notes, 100 folders | 16,292 KiB | **15,224 KiB** | | |
+| 50,000 notes, 100 folders | 69,064 KiB | **47,344 KiB** | 92,584 KiB | 66,588 KiB |
+| 50,000 notes, 1,000 folders | 78,360 KiB | **55,032 KiB** | 109,336 KiB | 82,320 KiB |
+
+Two changes, the second most of it (not separated: the first was measured alone at -8.3 MB, 69,064 -> 60,748 KiB
+at 50,000/100): a `Plant` no longer carries its file name (the path's tail) or its `created` date (it only ordered the
+bed, so it rides beside the plant while the bed is sorted), and `Garden::build` borrows the links' strings
+instead of cloning every pair into a `BTreeSet<(String, String)>` (100,000 links at 50,000 notes), which also took the
+build from 144 to 67 ms. The world itself is about 19 MB at 50,000 notes (Plant 4 strings of header, `Spot` 56 B, the
+adjacency, the labels); a reload peaks at two of them.
+
+Left, with the number: `Spot` as `u32` fields (-1 MB) and the adjacency in one flat array (-2 MB) are small beside
+the borrowed pairs; the link edges are an owned `Vec<LinkEdge>` from the index (about 8 MB at the peak at 50,000 notes), which
+is the index's API, not the Garden's. Hidden PDF tabs hold the whole file (55.9 MB scan: 56 MB of `RssAnon`),
+[M61-030](tasks/M61-030-pdf-file-held-while-hidden.md). A 50,000-shape drawing holds +89 MB open and +164 MB after edits
+(PERFORMANCE.md Run 28 part 2; the tile cache and the scene's per-shape strings, not split). Idle is unchanged:
+`scripts/perf.sh 5` gives 9.3 MB `RssAnon` for this branch and for `main`.
+
 ## Run 19 - 2026-12-19 (task M61-005): a calendar held 5 MB at 330 events, now 0.8 MB
 
 Same host as Run 18. Probe (ignored, in the tree): `KSIC_BENCH_EVENTS=300` and `=5000 cargo test --release -p app-ui

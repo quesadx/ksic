@@ -3,7 +3,8 @@
 ## Where we are
 
 **0.1.4-preview is released** ([M57-001](tasks/M57-001-release-0.1.4.md)): 375 themes and
-the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27). Ships
+the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27); M61-006 made a Garden carry step 31x and a first layout 5x to 80x cheaper, took 22 MB off its first open at 50,000 notes,
+moved a big drawing's export off the UI thread (2.5 s to 8 ms) and fixed a PDF cache livelock (Run 28). Ships
 as a Nix build and a Flatpak ([M46-001](tasks/M46-001-release-packaging.md)).
 
 ksic is notes, a plain `.ics` calendar whose events link to notes, the Garden, drawings,
@@ -26,7 +27,7 @@ headline goals: **the fastest to open, the lightest on RAM, the lightest on CPU*
 far as our own numbers go (no benchmarking of other apps, the user, 2026-12-19; M59-001 closed
 with the scenario harness only). Six sessions, each one task, in this order. Every part gets a
 measured before and after and a budget: beat today's number, or say why it cannot. Nothing else
-starts until all seven are done or blocked. Gate: every surface has a budget and a run, and
+starts until all six are done or blocked. Gate: every surface has a budget and a run, and
 the three claims are proven or dropped.
 
 **Ultra rule.** No task stops at micro-tuning. If a budget cannot be met inside the current
@@ -57,8 +58,13 @@ new `todo` task.
    (import blocks the window), [M61-025](tasks/M61-025-day-list-with-hundreds-of-events.md) (170 events on one day),
    [M61-026](tasks/M61-026-calendar-skip-unchanged-files.md) (stat instead of parse),
    [M61-027](tasks/M61-027-theme-picker-first-frame.md) (picker open 9 ms, was 5).
-5. [M61-006](tasks/M61-006-garden-drawings-pdf.md) — Garden (takes over M37-011 and M37-013),
-   drawings, PDF viewer.
+5. [M61-006](tasks/M61-006-garden-drawings-pdf.md) — **done**: Garden (M37-011 closed, M37-013 done): a carry step
+   781 -> 25 ms at 50,000 notes (11.7 -> 3.1 ms at 5,000), a first layout 6.4 s -> 80 ms, the world 22 MB lighter at 50,000
+   notes; drawings: PNG/SVG export and the parse off the UI thread (PNG call 2.5 s -> 8 ms); PDF: a cache livelock when two
+   zoomed-in pages are on screen, fixed (a 200-slide deck never finished zooming; Run 28, RAM.md Run 20). Left over:
+   [M61-028](tasks/M61-028-garden-carry-wood.md) (the wood on a 50,000-note carry), [M61-029](tasks/M61-029-drawing-frames-without-tiles.md)
+   (frames with no tiles after a drag, undo or zoom on a big board), [M61-030](tasks/M61-030-pdf-file-held-while-hidden.md)
+   (a hidden big PDF holds its file).
 6. [M61-011](tasks/M61-011-web-and-gate.md) — web bundle size and load, then budgets and a
    regression gate (last).
 
@@ -73,8 +79,7 @@ Then, in this order:
 Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
 [M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it),
 [M61-014](tasks/M61-014-editor-page-up-down.md) (Page Up/Down do nothing in the editor).
-[M37-011](tasks/M37-011-garden-canvas-view.md) and [M37-013](tasks/M37-013-garden-arrange-relayout.md)
-move into M61-006. [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) was meant for M61-002 and is not done: it is a motion feature with its own clock tests, so it stays a `todo` of its own.
+[M50-002](tasks/M50-002-split-tearoff-swap-motion.md) was meant for M61-002 and is not done: it is a motion feature with its own clock tests, so it stays a `todo` of its own.
 
 Backlog, unscheduled (each needs a task file before work starts):
 

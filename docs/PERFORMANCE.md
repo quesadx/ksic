@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 27 is the
+Append-only record of measured performance work, the newest runs first (Run 28 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,207 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 28 - 2026-12-20 (task M61-006): the Garden, big drawings and the PDF viewer
+
+Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U (12 threads), 14 GB, NVMe ext4, Rust 1.100.0, `gpui-kit` 0.13.0. Probes in
+release with LTO off and 16 codegen units (`CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`),
+`MALLOC_ARENA_MAX=1`, one fresh process per size so `RssAnon` rows are first-load figures; frames are the headless
+`#[gpui_kit::test]` harness (element tree, layout and paint into a scene, not the GPU), and its scheduler runs
+background work inline, so "load" and "until up" figures are the sum of the work, not a UI-thread freeze (each row
+says which thread the work is on in the app). "Before" is a worktree of `0590d5b` (the task's parent) with only the
+probe files copied in, built the same way into the same target directory; "after" is this branch. Garden: medians
+of 5 processes at 5,000 notes and 3 at 50,000, the phase probe a median of 5 inside one process; drawings and PDF:
+medians of 3 processes. `perf` is not installed here (and `perf_event_paranoid` is 2), so every cost below was found
+with timing marks and counters, and the marks are not in the tree.
+
+### Part 1: the Garden (takes over M37-011 and M37-013)
+
+New ignored probes: `garden_scale_cost` (`app-ui/src/shell/tests/garden_perf.rs`: open, frames, zoom, wind, Arrange pick up,
+carry, drop, `RssAnon`) and `garden_load_phases` now takes the size (`garden.rs`, tests). Fixture: notes
+`f{i % folders}/n{i}.md` with two links each and up to 3 KB of text; 5,000 notes in 100 folders, 50,000 in 100 folders
+(500 notes a bed) and 50,000 in 1,000 folders (50 a bed).
+
+```
+KSIC_BENCH_NOTES=50000 KSIC_BENCH_FOLDERS=1000 cargo test --release -p app-ui --lib garden_load_phases -- --ignored --nocapture --test-threads=1
+KSIC_BENCH_NOTES=50000 KSIC_BENCH_FOLDERS=100 cargo test --release -p app-ui --lib garden_scale_cost -- --ignored --nocapture --test-threads=1
+```
+
+| Metric (before -> after) | 5,000 notes, 100 folders | 50,000 notes, 100 folders | 50,000 notes, 1,000 folders |
+|---|---:|---:|---:|
+| First layout, `Layout::compute` (background thread) | 29.4 -> **5.6 ms** | 1,110 -> **58.0 ms** | 6,352 -> **80.0 ms** |
+| `Garden::build` (background thread) | 11.7 -> 5.2 ms | 143.9 -> 66.9 ms | 148.9 -> 71.3 ms |
+| Whole load, index warm, world laid out (background) | 66.3 -> 36.4 ms | 1,472 -> 339 ms | 6,721 -> 374 ms |
+| **Arrange: carry one cell, `Layout::compute`** | 9.58 -> **1.48 ms** | 769 -> **20.1 ms** | 812 -> **15.8 ms** |
+| **Arrange: carry one cell + its frame (UI thread)** | 11.7 -> **3.09 ms** | 781 -> **25.4 ms** | 818 -> **21.4 ms** |
+| Arrange: drop + frame | 11.9 -> 2.87 ms | 775 -> 25.0 ms | 815 -> 21.2 ms |
+| Zoom step, `rescaled` | 0.415 -> 0.224 ms | 4.82 -> 2.66 ms | 5.49 -> 2.55 ms |
+| Zoom step + frame | 2.15 -> 1.90 ms | 9.29 -> 6.27 ms | 8.62 -> 5.43 ms |
+| Idle frame (pan step and wind step identical) | 1.63 -> 1.61 ms | 2.97 -> 2.59 ms | 1.87 -> 1.69 ms |
+| Windy frame (wind 0.6) | 1.64 -> 1.62 ms | 2.89 -> 2.62 ms | 1.86 -> 1.71 ms |
+| The shell alone (Home frame) | 1.04 ms | 1.03 ms | 1.04 ms |
+| `RssAnon` after the first Garden open (index built, world kept; 13.1 MB with the vault open) | 16,292 -> **15,224 KiB** | 69,064 -> **47,344 KiB** | 78,360 -> **55,032 KiB** |
+| `RssAnon` after a reload (two worlds at the peak) | | 92,584 -> 66,588 KiB | 109,336 -> 82,320 KiB |
+
+**Where it went.** A carry saves every bed where it stands (`garden_grab`), so the cells are the cheap path; every step
+still ran the whole `Layout::compute`, and what it spent was quadratic in the beds, the trees or the cells:
+
+| Step, in the order kept (each measured on top of the one before) | first layout, 50,000 notes in 1,000 folders | carry step, same garden |
+|---|---:|---:|
+| before | 6,352 ms | 812 ms |
+| `place`: the placed claims and reaches in bucket grids (`Grid`) | 3,267 ms | |
+| a cheap hasher for the grids (SipHash was most of a cell test) | 2,502 ms | |
+| `band` walks the annulus, not the square out to its edge (a band cost its distance squared: 848 ms of the 2.6 s) | | |
+| the ring keeps a list of the cells not yet seen dead, not the whole ring | 2,129 ms | |
+| the wood in grids (a tree against the beds, labels and trees near it) | 1,349 ms | 33 ms |
+| a carry marks nothing when every bed is saved (8 of its 25 ms at 100 folders); the paint order sorted per bed | | 16 ms |
+| a cell no bed at all can use (the smallest claim, the reach every bed has) leaves the ring for good | 103 ms | |
+| the ring's maps on the cheap hasher | 84 ms | |
+| kept out: a "last blocker first" hint in `free` | 5.62 -> 5.80 ms at 5,000 notes, 82.1 -> 83.1 ms at 50,000/1,000 without it | removed, no gain beyond noise |
+
+Every one of these is exact. `a_band_is_the_same_cells_the_square_scan_found` (300 bands), `the_fast_placement_picks_the_cells_the_plain_search_does`
+(the plain search kept in the tests, 30 random gardens, which also covers the dropped cells),
+`the_gridded_wood_is_the_wood_every_tree_tested_against_all_would_grow` (the old wood kept in the tests, 24 gardens: it
+fails round 9 when the beds' box loses its half-tile margin), `painter_order_is_the_one_sort_of_every_plant_by_bed_depth_then_standing`
+and `a_bed_box_holds_every_plants_room_and_hit_finds_what_a_scan_of_all_plants_does` (4,000 random points a round; fails
+when the diamond's extra width is left out) compare each with what it replaced.
+
+**Memory.** `Garden::build` cloned every link's two strings into a `BTreeSet` (100,000 links at 50,000 notes), and each
+plant held its file name and `created` date, which only ordered its bed. Pairs now borrow the edges' strings, sorted
+(the order the adjacency was built in), and the name is the path's tail and the date rides beside the plant for the
+sort only: **`RssAnon` after the first open -22 MB (-32%) at 50,000 notes**, `Garden::build` 144 -> 67 ms. Not split
+between the two; the first-open peak is mostly the borrowed pairs.
+
+**Wind, M37-011.** The windy frame is the dead-air frame (1.62 against 1.61 ms, 2.62 against 2.59), and the shell is 1.04
+ms of every frame, so a windy day costs twenty such frames a second, about 3% of a core at 5,000 notes in this headless
+estimate (GPU work not measured), and `Root` renders `Shell` uncached (Run 18), so a Garden entity cannot skip it.
+M37-011 closed with the numbers. What the Garden itself paid per frame at 50,000 notes was a test for every plant;
+a bed outside the pane is one test now (2.85 -> 2.59 ms). The zoomed-all-the-way-out frame, with every plant in the pane,
+is 3.4 ms at 50,000 notes.
+
+Not changed, with the number:
+
+| Idea | Result | Why not |
+|---|---|---|
+| A cached Garden view (M37-011) | frame 1.6 ms, shell 1.04 ms | cannot skip `Shell::render`; closed |
+| Slow the wind loop under 20 frames a second | | changes what is painted; not a measurement |
+| Keep the wood across a carry step | wood 16 ms of a 25 ms step at 50,000 notes | the trees depend on the order the beds were grown in, so the result would differ from `grow_wood`; [M61-028](tasks/M61-028-garden-carry-wood.md) |
+| `Spot` fields as `u32`, adjacency in one flat array | about 2 MB of 19 | small beside the borrowed pairs; not done |
+| The first layout at 1,000 beds in the app | 80 ms on a background thread | not on the UI thread; no change needed |
+
+### Part 2: big drawings
+
+New ignored probe `drawing_scale_cost` (`app-ui/src/shell/tests/drawing_perf.rs`); fixtures from `app-draw`'s `write_fixtures`
+(`DUMP_DIR=<dir> KSIC_BENCH_SHAPES=1000,10000,50000`; the grid of every element kind of Run 7, 378 KB, 3.9 MB and 20.2 MB of SVG).
+
+```
+KSIC_BENCH_DRAWINGS=/tmp/ksic-draw KSIC_BENCH_SHAPES=50000 cargo test --release -p app-ui --lib drawing_scale_cost -- --ignored --nocapture --test-threads=1
+```
+
+Each gesture is split into the editor's call and the frame after it. Medians of 3 processes (the same before and after unless two numbers are shown):
+
+| | 1,000 shapes | 10,000 shapes | 50,000 shapes |
+|---|---:|---:|---:|
+| Open: read, parse, editor (`from_svg` alone: 2.0, 18.5, 94.5 ms) | 10 ms | 31 ms | 122 ms |
+| First frame (fit; no tiles yet) | 4.2 ms | 27.9 ms | 137 ms |
+| Tiles rendered (background jobs, 4 at a time) | 51 ms | 154 ms | 552 ms |
+| Steady frame = pan step + frame | 1.34 ms | 1.56 ms | 3.66 ms |
+| Zoom step 1.25x + frame (tiles of that level missing) | 1.85 ms | 1.95 ms | 35.9 ms |
+| Drag one shape: editor / frame | 0.08 / 3.1 ms | 0.86 / 6.8 ms | 8 / 32 ms |
+| Drag everything: editor / frame | 0.22 / 4.2 ms | 2.4 / 10.1 ms | 18 / 46 ms |
+| Release the drag, frame | 7.5 ms | 27.6 ms | 131 ms |
+| Undo, redo, frame | 7.2 ms | 27.6 ms | 133 ms |
+| The frame once tiles are back | 2.2 ms | 3.0 ms | 7.8 ms |
+| Export SVG (`to_svg_with`) | 2.1 ms | 21 ms | 102 ms |
+| **Export PNG, call on the UI thread** | 675 -> **3.1 ms** | 1,068 -> **4.8 ms** | 2,458 -> **8.2 ms** |
+| `RssAnon` added with the drawing open / after the edits / after the PNG | +20 / +24 / +28 MB | +34 / +48 / +70 MB | +89 / +164 / +292 MB |
+
+**Kept.** (1) PNG, SVG and clipboard export no longer render on the UI thread: `to_svg_with`, the resvg render, the PNG
+encode and the write of a file beside the drawing all happen on a background job (the scene is shared, not copied;
+`Elements` clones are O(1)), and the window gets an "Exporting the drawing..." notice and then the result. The files'
+names and the never-replace rule are unchanged (the write is the same `create_note_bytes` loop); the call returns in
+3 to 8 ms where it held the window for 0.7 to 2.5 s. (2) Opening reads and parses (`from_svg`: 95 ms at 50,000
+shapes, 19 ms at 10,000) on the background job that already read the file; the editor is built on the UI thread
+from the result (about 2 us). A reload after an outside change and a tab restored at start still parse where they
+read. Tests: the existing export tests wait for the job (and now assert the file is not written by the calling
+thread), the open tests pass unchanged.
+
+**Measured, not fixed** ([M61-029](tasks/M61-029-drawing-frames-without-tiles.md)). Editor calls are microseconds to a few ms;
+the cost is every frame that has no tiles for the pane, about 2.7 us a visible shape: a drag disables tiles
+(`allow_tiles = !editor.busy()`), and a release, an undo or a redo drops every tile until the new ones are rendered.
+Tried and reverted, no change beyond noise (release frame 27.7 -> 27.5 ms at 10,000 shapes, 131 -> 125 at 50,000):
+one spatial query per missing tile for the live set (the nested filter), a swatch fast path in `paint_element` that
+skips the outline-only values, and the 400-outline budget for frames with no tiles. The design for the rest (tiles
+baked without the selection, previous-level tiles under the live paint) is in the task; it is a feature with a
+correctness test, not tuning.
+
+### Part 3: the PDF viewer
+
+New ignored probe `pdf_scale_cost` (`app-ui/src/shell/tests/pdf_perf.rs`) and `pdf_pipeline_timing` extended (`pdf.rs`);
+`scripts/bench-pdf.py <dir>` writes the fixtures (standard library only, deterministic): `text500.pdf` (500 pages, 45 lines of
+Helvetica a page, 1.9 MB), `slides200.pdf` (200 landscape slides with vector bars, 175 KB) and `images30.pdf` (30 scanned
+A4 pages, 1240x1754 RGB Flate, 55.9 MB).
+
+```
+python3 scripts/bench-pdf.py /tmp/ksic-pdf
+KSIC_BENCH_PDF=/tmp/ksic-pdf/images30.pdf cargo test --release -p app-ui --lib pdf_scale_cost -- --ignored --nocapture --test-threads=1
+KSIC_BENCH_PDF=/tmp/ksic-pdf/images30.pdf cargo test --release -p app-ui --lib pdf_pipeline_timing -- --ignored --nocapture
+```
+
+| Metric (medians of 3 processes unless noted) | text500 | slides200 | images30 |
+|---|---:|---:|---:|
+| `Pdf::new` + every page's size (500 pages: 0.00 ms for the sizes) | 0.8 ms | 0.3 ms | 35.2 ms |
+| Open to the first page on screen (read, parse, raster, inline) | 23 ms | 14 ms | 102 ms |
+| One page at fit / at the zoom limit (40 MB raster) | 7.8 / 43 ms | 2.4 / 38 ms | 44 / 74 ms |
+| Idle frame / scroll 1 px + frame | 0.79 / 0.79 ms | 0.81 / 0.80 ms | 0.80 / 0.78 ms |
+| Page down until its pages are up (two pages, inline) / jump to the end | 15 / 15 ms | 7 / 7 ms | 42 / 42 ms |
+| `RssAnon` with the first page up (5.8 MB before) | 19.4 MB | 10.8 MB | 70.7 MB |
+| After a jump to the end / after reading the whole document | 68 / 88 MB | 54 / 78 MB | 142 / 152 MB |
+| Cache after the read (cap 64 MB) | 58.9 MB | 66.4 MB | 58.9 MB |
+| **Zoom to the limit (steps of 1.25x), then the visible pages up** | 7 steps, done | **before: never finishes** -> 7 steps, done | 7 steps, done |
+
+**The one real find: a livelock in the page cache.** `slides200` never finished in the baseline: all 3 runs hit the
+240-second limit (the first, with no limit, ran 39 minutes at 99% of a core before it was killed), always during
+the zoom step to 381%. A page there is 4,215 x 2,371 px, 40 MB (the cap of 10 million pixels a page); two are on
+screen, 80 MB, and the cache holds 64 MB. `PageCache::put` evicted the least recently used page whenever the total
+passed the cap, the page it evicted was one on screen, and `settle_pdf_path` asks for any visible page missing at
+its level, so each finished page evicted the other and a new job started: two threads rasterised 40 MB pages for as
+long as the document was looked at (in the app, on background threads, so the window stays alive while the CPU does
+not rest). It needs two big pages on screen at once: an A4 page at 400% is also 40 MB, so scrolling across the gap
+between two pages of a zoomed-in PDF (or a deck past about 300%) is enough. Now a page on screen is never evicted
+and replaces its own older level when the wanted level arrives; the cap yields to what is on screen (80 MB at 381%,
+bounded by the pixel cap and the few pages a window shows). Test:
+`pages_on_screen_stay_cached_over_the_byte_cap_and_replace_their_older_level` (three 32 MB pages on screen stay, the
+page off screen goes first, the wanted level replaces the older one, the count cap holds). `shortcut: the page
+cache's byte cap yields to the pages on screen, upgrade when a window can show more than a few pages of the zoom
+limit's size`. Not measured: the app's own CPU while it loops (the harness shows that it never ends, not the
+threads' share).
+
+Not changed, with the number:
+
+| Idea | Result | Why not |
+|---|---|---|
+| Parse and raster order, scale steps | the first page is 14 to 23 ms for text and slides, 102 ms for the 56 MB scan (read 56 MB, parse 35, raster 44) | one frame or two; no waiting is felt, so no tuning |
+| 500 pages | sizes of every page 0.00 ms, layout is a vector | no cost to cut |
+| Prefetch the next page | page down on images30 waits 42 ms (two pages inline, about one page in the app) | extra CPU and 10 MB a page of memory for a 44 ms wait |
+| Fewer parallel jobs at the zoom limit | raster + take + swap holds 2 to 3 pages of 40 MB at the peak (`RssAnon` 191 MB on images30, cache 60 MB) | the glibc heap keeps it; D-0074 (`malloc_trim`) is the lever and waits for the user |
+| The whole file held while the tab is hidden | 55.9 MB file = 56 MB of `RssAnon` (97 MB hidden, 41 MB of it heap) | needs a reload on show: [M61-030](tasks/M61-030-pdf-file-held-while-hidden.md) |
+
+### Idle and start re-check
+
+`scripts/perf.sh 5`, fat-LTO release, private headless sway; `KSIC_BIN` runs one binary at a time: `main` at `0590d5b`
+(built in a worktree) and this branch, alternating, two rounds of 5 each. Nothing in this task touches the start path, a
+timer or a thread.
+
+| Binary | Launch to first frame | `RssAnon` | `RssFile` | CPU, first 6 s | Wake-ups | Threads | Stripped binary |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `main` (2 rounds) | 37 / 36 ms | 9.3 / 9.3 MB | 68.0 / 68.1 MB | 50 / 50 ms | 6 /s | 21 | 57.4 MB |
+| this branch (2 rounds) | 37 / 37 ms | 9.3 / 9.3 MB | 67.4 / 67.8 MB | 50 / 50 ms | 6 /s | 21 | 57.4 MB |
+
+Unstripped binary 66,829,320 -> 66,902,824 bytes (+73 KB, +0.11%; the probes are test-only code). No headline number
+moved, so the README's Performance table is unchanged.
+
+Commands: the probes above; `scripts/perf.sh 5` with `KSIC_BIN=<binary>`; `nix develop -c ./scripts/check.sh`.
 
 ## Run 27 - 2026-12-19 (task M61-005): the calendar, and every small surface
 

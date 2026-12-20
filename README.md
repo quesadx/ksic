@@ -136,8 +136,8 @@ Big notes and big vaults stay quick (release, steady frame and one typed charact
 | 200 KB | 1.5 ms | 4.8 ms |
 | 1 MB | 6.7 ms | 24 ms |
 
-The Garden lays out 5,000 notes in 35 ms (it was 543 ms), off the UI thread, and a zoom step
-costs 0.6 ms. A cold shader cache makes the first launch slower (about 120 ms). Other GPUs and
+The Garden lays out 5,000 notes in 6 ms (it was 543 ms) and 50,000 in 58 ms, off the UI thread,
+and a zoom step costs 0.2 ms. A cold shader cache makes the first launch slower (about 120 ms). Other GPUs and
 operating systems are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMANCE.md),
 [RAM.md](docs/RAM.md).
 
