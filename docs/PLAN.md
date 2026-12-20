@@ -71,6 +71,11 @@ new `todo` task.
    budget (PERFORMANCE.md "Budgets", Run 29). Left over: [M61-031](tasks/M61-031-web-bundle-dependency-weight.md).
    **The six campaign tasks are done.** Misses stay filed with numbers (M61-017 to M61-031); the claims in the README remain measured numbers only.
 
+**Next release (0.1.6-preview), before any feature:** [M62-002](tasks/M62-002-release-0.1.6-big-scale.md) closes the four
+50,000-scale limits named in 0.1.5's release note (the Garden carry [M61-028](tasks/M61-028-garden-carry-wood.md), the drawing
+frames [M61-029](tasks/M61-029-drawing-frames-without-tiles.md), the first index [M61-022](tasks/M61-022-first-index-at-50k.md), the hidden
+PDF [M61-030](tasks/M61-030-pdf-file-held-while-hidden.md)) and releases.
+
 Then, in this order:
 
 1. [M59-002](tasks/M59-002-mcp-server.md) — `ksic mcp`, the vault as a local MCP server (ADR first).
