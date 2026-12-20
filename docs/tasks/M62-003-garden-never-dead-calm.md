@@ -19,11 +19,13 @@ gust periods.
 
 ## Acceptance criteria
 
-- [ ] No date or hour has a wind level under `CALM`, and `CALM` is above `STILL` so it moves.
-- [ ] Switched off and reduced motion still draw dead air.
+- [x] No date or hour has a wind level under `CALM`, and `CALM` is above `STILL` so it moves.
+- [x] Switched off and reduced motion still draw dead air.
 - [ ] Idle CPU with the Garden in front is recorded (the dead-calm days now repaint).
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Log
 
 - 2026-12-20: start.
+- 2026-12-20: `CALM` = 0.06 floors `Wind::at`; test `no_real_moment_is_dead_air`; DESIGN Garden wind and Ambient updated; check.sh green.
+- 2026-12-20: idle CPU on dead-calm days NOT measured (about 1 day in 15 now repaints at 20 fps while the Garden is in front); run `scripts/perf.sh` before merging.

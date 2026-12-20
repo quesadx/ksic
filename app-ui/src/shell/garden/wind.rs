@@ -12,6 +12,9 @@ use std::f32::consts::TAU;
 
 /// Below this level nothing moves, so nothing repaints.
 pub(super) const STILL: f32 = 0.04;
+/// The least a real day's wind blows: a dead-calm date still stirs the plants a little.
+/// Above `STILL` so it moves; only dead air (switched off, reduced motion, the preview) is still.
+const CALM: f32 = 0.06;
 
 /// A day's wind: its character from its date, its slow course through the hours.
 fn day_seed(date: jiff::civil::Date) -> u64 {
@@ -125,7 +128,7 @@ impl Wind {
         } else {
             (date, k + 1)
         };
-        let level = (knot(date, k) + (knot(next, after) - knot(date, k)) * t).clamp(0., 1.);
+        let level = (knot(date, k) + (knot(next, after) - knot(date, k)) * t).clamp(CALM, 1.);
         let (a, b) = (heading(date, k), heading(next, after));
         let heading = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
         let seed = day_seed(date);
@@ -276,6 +279,19 @@ mod tests {
         // And everything between: light and breezy days exist too.
         assert!(share(|p| (0.10..0.30).contains(p)) > 0.2);
         assert!(share(|p| (0.30..=0.60).contains(p)) > 0.2);
+    }
+
+    #[test]
+    fn no_real_moment_is_dead_air() {
+        // 20 Dec 2026 is a dead-calm date; it still stirs, and only `Wind::still()` does not.
+        for day in [date(2026, 12, 20), date(2026, 12, 21)] {
+            for hour in 0..24 {
+                let wind = Wind::at(day, f64::from(hour) * 3600.);
+                assert!(wind.moving(), "{day} at {hour}:00");
+            }
+        }
+        assert!(peaks().iter().all(|p| *p >= CALM));
+        assert!(!Wind::still().moving());
     }
 
     #[test]
