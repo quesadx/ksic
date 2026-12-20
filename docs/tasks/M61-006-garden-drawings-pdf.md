@@ -2,9 +2,9 @@
 id: M61-006
 title: The heavy visual surfaces: Garden, drawings and the PDF viewer
 phase: M61
-status: todo
+status: doing
 depends_on: [M59-001]
-branch: ""
+branch: task/M61-006-garden-drawings-pdf
 ---
 
 ## Goal
