@@ -39,11 +39,9 @@ pub(super) struct Garden {
 pub(super) struct Plant {
     pub path: String,
     pub title: String,
-    pub name: String,
     pub in_refs: usize,
     pub size: u64,
     pub mtime_ns: i64,
-    created: Option<String>,
     seed: u64,
     kind: Kind,
 }
@@ -231,57 +229,57 @@ impl Garden {
         notes: Vec<app_core::index::NoteSummary>,
         edges: Vec<app_core::index::LinkEdge>,
     ) -> Self {
-        let paths: BTreeSet<&str> = notes.iter().map(|note| note.path.as_str()).collect();
-        // One edge per source/target pair, so a repeated link is one reference.
-        let mut pairs = BTreeSet::new();
-        for edge in &edges {
-            let Some(target) = edge
-                .target
-                .as_deref()
-                .filter(|target| paths.contains(target))
-            else {
-                continue;
-            };
-            if paths.contains(edge.source.as_str()) && edge.source != target {
-                pairs.insert((edge.source.clone(), target.to_owned()));
-            }
-        }
-        let mut in_refs: BTreeMap<&str, usize> = BTreeMap::new();
-        for (_, target) in &pairs {
-            *in_refs.entry(target.as_str()).or_default() += 1;
+        let paths: HashSet<&str> = notes.iter().map(|note| note.path.as_str()).collect();
+        // One edge per source/target pair, so a repeated link is one reference. The pairs
+        // borrow the edges' strings (sorted, which is the order the adjacency is built in).
+        let mut pairs: Vec<(&str, &str)> = edges
+            .iter()
+            .filter_map(|edge| {
+                let target = edge
+                    .target
+                    .as_deref()
+                    .filter(|target| paths.contains(target))?;
+                (paths.contains(edge.source.as_str()) && edge.source != target)
+                    .then_some((edge.source.as_str(), target))
+            })
+            .collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        drop(paths);
+        let mut in_refs: HashMap<&str, usize> = HashMap::new();
+        for &(_, target) in &pairs {
+            *in_refs.entry(target).or_default() += 1;
         }
 
-        let mut folders: BTreeMap<String, Vec<Plant>> = BTreeMap::new();
+        // The `created` date only orders a bed's plants, so it rides beside the plant while
+        // the bed is sorted and is not kept (nor is the file name, which is the path's tail).
+        let mut folders: BTreeMap<String, Vec<(Option<String>, Plant)>> = BTreeMap::new();
         for note in notes {
             let folder = note
                 .path
                 .rsplit_once('/')
                 .map_or_else(String::new, |(folder, _)| folder.to_owned());
-            let name = note
-                .path
-                .rsplit_once('/')
-                .map_or(note.path.as_str(), |(_, name)| name)
-                .to_owned();
-            folders.entry(folder).or_default().push(Plant {
-                in_refs: in_refs.get(note.path.as_str()).copied().unwrap_or(0),
-                seed: name_seed(&note.path),
-                kind: Kind::of(&name),
-                path: note.path,
-                title: note.title,
-                name,
-                size: note.size,
-                mtime_ns: note.mtime_ns,
-                created: note.created,
-            });
+            folders.entry(folder).or_default().push((
+                note.created,
+                Plant {
+                    in_refs: in_refs.get(note.path.as_str()).copied().unwrap_or(0),
+                    seed: name_seed(&note.path),
+                    kind: Kind::of(file_name(&note.path)),
+                    path: note.path,
+                    title: note.title,
+                    size: note.size,
+                    mtime_ns: note.mtime_ns,
+                },
+            ));
         }
 
         let mut plants = Vec::new();
         let mut beds = Vec::new();
         for (folder, mut bed) in folders {
-            bed.sort_by(plant_order);
+            bed.sort_by(|a, b| plant_order(a, b));
             let start = plants.len();
             let len = bed.len();
-            plants.extend(bed);
+            plants.extend(bed.into_iter().map(|(_, plant)| plant));
             let seed = name_seed(&folder);
             beds.push(Bed {
                 folder,
@@ -292,15 +290,14 @@ impl Garden {
         }
 
         // Resolve edges to display order, not the index's note order.
-        let position: BTreeMap<&str, usize> = plants
+        let position: HashMap<&str, usize> = plants
             .iter()
             .enumerate()
             .map(|(index, plant)| (plant.path.as_str(), index))
             .collect();
         let mut adjacency = vec![Vec::new(); plants.len()];
         for (source, target) in pairs {
-            let (Some(&source), Some(&target)) =
-                (position.get(source.as_str()), position.get(target.as_str()))
+            let (Some(&source), Some(&target)) = (position.get(source), position.get(target))
             else {
                 continue;
             };
@@ -317,18 +314,28 @@ impl Garden {
     }
 }
 
-fn plant_order(a: &Plant, b: &Plant) -> std::cmp::Ordering {
+fn plant_order(
+    (a_created, a): &(Option<String>, Plant),
+    (b_created, b): &(Option<String>, Plant),
+) -> std::cmp::Ordering {
     // shortcut: `created` sorts as an ISO string; upgrade when frontmatter mixes
     // offsets or human date formats.
-    match (&a.created, &b.created) {
-        (Some(a_date), Some(b_date)) => a_date
-            .cmp(b_date)
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| a.path.cmp(&b.path)),
+    let by_name = || {
+        file_name(&a.path)
+            .cmp(file_name(&b.path))
+            .then_with(|| a.path.cmp(&b.path))
+    };
+    match (a_created, b_created) {
+        (Some(a_date), Some(b_date)) => a_date.cmp(b_date).then_with(by_name),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)),
+        (None, None) => by_name(),
     }
+}
+
+/// A note's file name: the path after its last `/`.
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
 /// `[x0, y0, x1, y1]` in world pixels.
@@ -347,8 +354,8 @@ struct Grid {
     buckets: HashMap<u64, Vec<u32>, std::hash::BuildHasherDefault<Spread>>,
 }
 
-/// A bucket's key is two small integers in one `u64`; a multiply spreads them well enough,
-/// and the default hasher (SipHash) was most of a cell test's cost.
+/// Keys here are a few small integers (a bucket, a cell); a multiply spreads them well
+/// enough, and the default hasher (SipHash) was most of a cell test's cost.
 #[derive(Default)]
 struct Spread(u64);
 
@@ -361,6 +368,10 @@ impl std::hash::Hasher for Spread {
         for &byte in bytes {
             self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         }
+    }
+
+    fn write_i32(&mut self, key: i32) {
+        self.write_u64(self.0 ^ u64::from(key as u32));
     }
 
     fn write_u64(&mut self, key: u64) {
@@ -415,6 +426,8 @@ struct Layout {
     plots: Vec<Plot>,
     /// Positions into `spots`, back rows first so front plants paint over back ones.
     paint_order: Vec<usize>,
+    /// The beds in paint order, back to front: each owns a run of `paint_order`.
+    bed_order: Vec<usize>,
     labels: Vec<BedLabel>,
     /// The wood between the beds, back to front.
     trees: Vec<Tree>,
@@ -464,6 +477,18 @@ struct Spot {
     plot: usize,
 }
 
+impl Spot {
+    /// The box a plant can touch: room for its lean, leaves and a bloom round the stem.
+    fn room(&self, rem: f32) -> Rect {
+        [
+            self.x - rem * 2.,
+            self.top - rem,
+            self.x + rem * 2.,
+            self.base + rem * scale::ISO_DY,
+        ]
+    }
+}
+
 /// One folder bed as a rhombus slab: `top_x/top_y` is its top corner, and the
 /// other corners follow from `cols`/`rows` at the ISO pitch.
 struct Plot {
@@ -475,8 +500,12 @@ struct Plot {
     rows: usize,
     /// Plants on this plot, which sets how much grows around them.
     count: usize,
-    /// Where this bed's run of `Layout::spots` starts.
+    /// Where this bed's run of `Layout::spots` starts, and where its run of `Layout::paint_order`.
     first_spot: usize,
+    paint_start: usize,
+    /// The box round every plant of the bed with room for its lean, leaves and bloom: a
+    /// pane that misses it paints and hits none of them.
+    ink: Rect,
     seed: u64,
 }
 
@@ -680,13 +709,15 @@ struct Placer<'a> {
     /// holds the dead cells the ring has not reached yet.
     ring: Vec<Cell>,
     dead: Vec<bool>,
-    at: HashMap<Cell, usize>,
-    marked: HashSet<Cell>,
+    at: HashMap<Cell, usize, std::hash::BuildHasherDefault<Spread>>,
+    marked: HashSet<Cell, std::hash::BuildHasherDefault<Spread>>,
     bands: i32,
     /// The indices of `ring` not yet seen dead, in ring order.
     live: Vec<u32>,
     /// Whether `settle` marks the cells it rules out; only a bed with no saved cell walks the ring.
     marking: bool,
+    /// What every bed's reach contains: a cell this blocks is blocked for every bed, for good.
+    core: Rect,
 }
 
 impl<'a> Placer<'a> {
@@ -704,18 +735,26 @@ impl<'a> Placer<'a> {
             cells: vec![(0, 0); sizes.len()],
             ring: Vec::new(),
             dead: Vec::new(),
-            at: HashMap::new(),
-            marked: HashSet::new(),
+            at: HashMap::default(),
+            marked: HashSet::default(),
             bands: 0,
             live: Vec::new(),
             marking: true,
+            core: reach.iter().fold([f32::MIN, f32::MIN, f32::MAX, f32::MAX], |c, r| {
+                [c[0].max(r[0]), c[1].max(r[1]), c[2].min(r[2]), c[3].min(r[3])]
+            }),
         }
     }
 
     /// Whether `bed` may stand on `cell`: its claim is clear of every placed bed's, and,
     /// unless it was given the cell, so is its reach.
     fn free(&self, bed: usize, cell: Cell, given: bool) -> bool {
-        let mine = claim(cell, self.sizes[bed]);
+        self.clear_for(self.sizes[bed], &self.reach[bed], cell, given)
+    }
+
+    /// `free` for any bed shape: `size` and `reach` are the bed's, `cell` its top corner.
+    fn clear_for(&self, size: (usize, usize), reach: &Rect, cell: Cell, given: bool) -> bool {
+        let mine = claim(cell, size);
         // Cells are tried in ring order, so the bed that blocked the last cell most likely
         // blocks this one: ask it before the grid. Almost every cell tried is blocked.
         let (held, room) = self.last_block.get();
@@ -734,7 +773,7 @@ impl<'a> Placer<'a> {
         if given {
             return true;
         }
-        let reach = reach_at(&self.reach[bed], cell, self.dx, self.dy);
+        let reach = reach_at(reach, cell, self.dx, self.dy);
         if self.rooms.get(room).is_some_and(|other| overlaps(other, &reach)) {
             return false;
         }
@@ -771,6 +810,12 @@ impl<'a> Placer<'a> {
             let k = self.live[i] as usize;
             i += 1;
             if self.dead[k] {
+                continue;
+            }
+            // A cell no bed at all can use (the smallest claim and the reach every bed
+            // has) is dropped for good; one only this bed cannot use stays for the next.
+            if !self.clear_for((1, 1), &self.core, self.ring[k], false) {
+                self.dead[k] = true;
                 continue;
             }
             self.live[keep] = k as u32;
@@ -955,12 +1000,7 @@ impl Layout {
         let known = known.filter(|known| known.cells.len() == garden.beds.len());
         let cells = match known {
             Some(known) => known.cells.clone(),
-            None => {
-                let t = std::time::Instant::now();
-                let c = place(garden, &sizes, &reach, dx, dy);
-                eprintln!("PROBE place {:?}", t.elapsed());
-                c
-            }
+            None => place(garden, &sizes, &reach, dx, dy),
         };
         let mut taken: Vec<Rect> = Vec::new();
         for (placed, &cell) in placed.iter_mut().zip(&cells) {
@@ -1022,6 +1062,8 @@ impl Layout {
                 rows,
                 count: bed.len,
                 first_spot: layout.spots.len(),
+                paint_start: 0,
+                ink: [0.; 4],
                 seed: bed.seed,
             });
             for k in 0..bed.len {
@@ -1084,7 +1126,7 @@ impl Layout {
         let mut beds: Vec<usize> = (0..layout.plots.len()).collect();
         beds.sort_by_key(|&plot| (depth(plot), plot));
         let mut paint_order = Vec::with_capacity(layout.spots.len());
-        for plot in beds {
+        for &plot in &beds {
             let start = paint_order.len();
             let first = layout.plots[plot].first_spot;
             paint_order.extend(first..first + layout.plots[plot].count);
@@ -1092,7 +1134,20 @@ impl Layout {
                 let (a, b) = (&layout.spots[a], &layout.spots[b]);
                 a.base.total_cmp(&b.base).then(a.x.total_cmp(&b.x))
             });
+            layout.plots[plot].paint_start = start;
+            layout.plots[plot].ink = layout.spots[first..first + layout.plots[plot].count]
+                .iter()
+                .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |ink, spot| {
+                    let room = spot.room(rem);
+                    [
+                        ink[0].min(room[0]),
+                        ink[1].min(room[1]),
+                        ink[2].max(room[2]),
+                        ink[3].max(room[3]),
+                    ]
+                });
         }
+        layout.bed_order = beds;
         layout.paint_order = paint_order;
         layout.rem = Some(rem.to_bits());
         layout
@@ -1190,12 +1245,30 @@ impl Layout {
     /// The plant under the point: the front-most tile diamond or stem column.
     fn hit(&self, x: f32, y: f32, rem: f32) -> Option<usize> {
         let (slot, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
-        self.paint_order.iter().rev().find_map(|&position| {
-            let spot = &self.spots[position];
-            let (dx, below) = (x - spot.x, y - spot.base);
-            ((dx.abs() / slot + below.abs() / dy <= 1.)
-                || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
-                .then_some(spot.index)
+        self.bed_order.iter().rev().find_map(|&bed| {
+            let plot = &self.plots[bed];
+            // The stem column and the tile diamond lie inside the bed's ink box, the diamond
+            // being wider than a plant's room by `side` (up and down it is inside).
+            let side = (slot - rem * 2.).max(0.);
+            if !(plot.ink[0] - side <= x
+                && x <= plot.ink[2] + side
+                && plot.ink[1] <= y
+                && y <= plot.ink[3])
+            {
+                return None;
+            }
+            self.paint_order[plot.paint_start..plot.paint_start + plot.count]
+                .iter()
+                .rev()
+                .find_map(|&position| {
+                    let spot = &self.spots[position];
+                    let (dx, below) = (x - spot.x, y - spot.base);
+                    ((dx.abs() / slot + below.abs() / dy <= 1.)
+                        || (dx.abs() <= rem * 0.4
+                            && y >= spot.top - rem * 0.4
+                            && y <= spot.base))
+                        .then_some(spot.index)
+                })
         })
     }
 }
@@ -2747,44 +2820,45 @@ fn paint(
         }
     }
 
-    let mut connected = vec![false; garden.plants.len()];
+    // Only a selection dims the rest, so only then is there a flag per plant to build.
+    let mut connected = Vec::new();
     if let Some(selected) = selected {
+        connected = vec![false; garden.plants.len()];
         for &neighbour in &garden.adjacency[selected] {
             connected[neighbour] = true;
         }
     }
     let mut plants = Plants::new();
-    for &position in &layout.paint_order {
-        let spot = &layout.spots[position];
-        // Room for the lean, leaves and a bloom around the stem.
-        if !overlaps(
-            &[
-                spot.x - rem * 2.,
-                spot.top - rem,
-                spot.x + rem * 2.,
-                spot.base + dy,
-            ],
-            &view,
-        ) {
+    for &bed in &layout.bed_order {
+        let plot = &layout.plots[bed];
+        // A bed whose plants all lie outside the pane costs one test, not one per plant.
+        if !overlaps(&plot.ink, &view) {
             continue;
         }
-        let plant = &garden.plants[spot.index];
-        let is_selected = selected == Some(spot.index);
-        let dimmed = selected.is_some() && !is_selected && !connected[spot.index];
-        let stand = Stand {
-            x: spot.x,
-            base: spot.base,
-            top: spot.top,
-            lean: (jitter(plant.seed, 0) - 0.5) * rem * 0.5,
-            seed: plant.seed,
-            kind: plant.kind,
-            in_refs: plant.in_refs,
-            bucket: age_bucket(plant, now) * 2 + dimmed as usize,
-            selected: is_selected,
-            sway: wind.sway(spot.x, spot.base, rem, plant.seed),
-        };
-        shadows.plant(&stand, rem, &day, &p);
-        plants.add(&stand, rem, &p);
+        for &position in &layout.paint_order[plot.paint_start..plot.paint_start + plot.count] {
+            let spot = &layout.spots[position];
+            // Room for the lean, leaves and a bloom around the stem.
+            if !overlaps(&spot.room(rem), &view) {
+                continue;
+            }
+            let plant = &garden.plants[spot.index];
+            let is_selected = selected == Some(spot.index);
+            let dimmed = selected.is_some() && !is_selected && !connected[spot.index];
+            let stand = Stand {
+                x: spot.x,
+                base: spot.base,
+                top: spot.top,
+                lean: (jitter(plant.seed, 0) - 0.5) * rem * 0.5,
+                seed: plant.seed,
+                kind: plant.kind,
+                in_refs: plant.in_refs,
+                bucket: age_bucket(plant, now) * 2 + dimmed as usize,
+                selected: is_selected,
+                sway: wind.sway(spot.x, spot.base, rem, plant.seed),
+            };
+            shadows.plant(&stand, rem, &day, &p);
+            plants.add(&stand, rem, &p);
+        }
     }
     shadows.paint(colors, window);
     plants.paint(colors, selected.is_some(), window);
@@ -3869,6 +3943,43 @@ mod tests {
                     .then(a.x.total_cmp(&b.x))
             });
             assert_eq!(layout.paint_order, plain, "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_bed_box_holds_every_plants_room_and_hit_finds_what_a_scan_of_all_plants_does() {
+        for round in 0..8 {
+            let (garden, ..) = random_garden(round);
+            let rem = 14.;
+            let layout = Layout::compute(&garden, rem, None);
+            for spot in &layout.spots {
+                let (ink, room) = (&layout.plots[spot.plot].ink, spot.room(rem));
+                assert!(ink[0] <= room[0] && ink[1] <= room[1] && room[2] <= ink[2] && room[3] <= ink[3]);
+            }
+            let (slot, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+            let plain = |x: f32, y: f32| {
+                layout.paint_order.iter().rev().find_map(|&position| {
+                    let spot = &layout.spots[position];
+                    let (dx, below) = (x - spot.x, y - spot.base);
+                    ((dx.abs() / slot + below.abs() / dy <= 1.)
+                        || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
+                        .then_some(spot.index)
+                })
+            };
+            let mut found = 0;
+            for k in 0..4000u32 {
+                let x = jitter(round, k * 2) * layout.width;
+                let y = jitter(round, k * 2 + 1) * layout.height;
+                found += usize::from(layout.hit(x, y, rem).is_some());
+                assert_eq!(layout.hit(x, y, rem), plain(x, y), "round {round} at {x},{y}");
+            }
+            // And on the plants themselves, where a miss would show.
+            for spot in layout.spots.iter().step_by(7) {
+                let (x, y) = (spot.x, spot.base);
+                assert_eq!(layout.hit(x, y, rem), plain(x, y));
+                found += 1;
+            }
+            assert!(found > 0);
         }
     }
 

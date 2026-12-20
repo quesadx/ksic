@@ -128,9 +128,18 @@ fn fixture(n: usize, name: &str) -> Scene {
     scene
 }
 
+/// `KSIC_BENCH_SHAPES=1000,10000,50000 DUMP_DIR=<dir>` writes `s<N>.svg` for each size
+/// (the drawing probe in `app-ui` opens them); without it, the two fixtures below.
 #[test]
 #[ignore]
 fn write_fixtures() {
+    if let Ok(sizes) = std::env::var("KSIC_BENCH_SHAPES") {
+        for n in sizes.split(',').filter_map(|n| n.parse::<usize>().ok()) {
+            let scene = fixture(n, &format!("s{n}.svg"));
+            eprintln!("s{n}: {} elements", scene.elements.len());
+        }
+        return;
+    }
     let a = fixture(20_000, "big20k.svg");
     let b = fixture(100_000, "huge100k.svg");
     eprintln!(
