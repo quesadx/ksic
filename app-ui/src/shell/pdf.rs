@@ -462,44 +462,54 @@ impl PageCache {
             .map(|entry| entry.image.clone())
     }
 
-    fn put(&mut self, key: PageKey, image: Arc<RenderImage>) {
-        if let Some(position) = self.entries.iter().position(|entry| entry.key == key)
-            && let Some(old) = self.entries.remove(position)
-        {
-            self.bytes -= old.bytes;
-        }
+    /// Add a raster. `visible` are the pages on screen: they are never evicted to make
+    /// room, and an older level of one is dropped once the wanted level is here. Without
+    /// that, two or three pages of 30 MB each (zoomed in) overflow the byte cap, each
+    /// arrival evicts a page still on screen, the settle step asks for it again, and the
+    /// renders go on for as long as the document is looked at.
+    fn put(&mut self, key: PageKey, image: Arc<RenderImage>, visible: &Range<usize>) {
         let bytes = image.as_bytes(0).map_or(0, |data| data.len());
+        self.put_with_bytes(key, image, bytes, visible);
+    }
+
+    fn put_with_bytes(
+        &mut self,
+        key: PageKey,
+        image: Arc<RenderImage>,
+        bytes: usize,
+        visible: &Range<usize>,
+    ) {
+        let on_screen = visible.contains(&key.page);
+        let mut freed = 0;
+        self.entries.retain(|entry| {
+            let same = entry.key == key || (on_screen && entry.key.page == key.page);
+            if same {
+                freed += entry.bytes;
+            }
+            !same
+        });
+        self.bytes -= freed;
         self.entries.push_front(CachedPage { key, image, bytes });
         self.bytes += bytes;
         while self.bytes > MAX_CACHE_BYTES || self.entries.len() > MAX_CACHED_PAGES {
-            let Some(entry) = self.entries.pop_back() else {
+            // The least recently used page that is not on screen.
+            let Some(position) = self
+                .entries
+                .iter()
+                .rposition(|entry| !visible.contains(&entry.key.page))
+            else {
                 break;
             };
-            self.bytes -= entry.bytes;
+            if let Some(entry) = self.entries.remove(position) {
+                self.bytes -= entry.bytes;
+            }
         }
     }
 
     #[cfg(test)]
     fn insert_dummy(&mut self, key: PageKey, bytes: usize) {
         let image = Arc::new(RenderImage::new(Vec::new()));
-        self.put_with_bytes(key, image, bytes);
-    }
-
-    #[cfg(test)]
-    fn put_with_bytes(&mut self, key: PageKey, image: Arc<RenderImage>, bytes: usize) {
-        if let Some(position) = self.entries.iter().position(|entry| entry.key == key)
-            && let Some(old) = self.entries.remove(position)
-        {
-            self.bytes -= old.bytes;
-        }
-        self.entries.push_front(CachedPage { key, image, bytes });
-        self.bytes += bytes;
-        while self.bytes > MAX_CACHE_BYTES || self.entries.len() > MAX_CACHED_PAGES {
-            let Some(entry) = self.entries.pop_back() else {
-                break;
-            };
-            self.bytes -= entry.bytes;
-        }
+        self.put_with_bytes(key, image, bytes, &(0..0));
     }
 }
 
@@ -686,7 +696,8 @@ impl Shell {
         if doc.shown
             && let Some(page) = rendered
         {
-            doc.cache.put(page.key, page.image);
+            let visible = doc.visible.clone();
+            doc.cache.put(page.key, page.image, &visible);
         }
         self.settle_pdf(window, cx);
     }
@@ -1257,7 +1268,7 @@ mod tests {
         let mut cache = PageCache::default();
         let key = |page, level| PageKey { page, level };
         for level in 0..MAX_CACHED_PAGES as i32 + 4 {
-            cache.put_with_bytes(key(0, level), Arc::new(RenderImage::new(Vec::new())), 1);
+            cache.put_with_bytes(key(0, level), Arc::new(RenderImage::new(Vec::new())), 1, &(0..0));
         }
         assert!(cache.entries.len() <= MAX_CACHED_PAGES);
         assert!(cache.contains(key(0, MAX_CACHED_PAGES as i32 + 3)));
@@ -1265,7 +1276,7 @@ mod tests {
         // Touching an old page keeps it across the next insert.
         cache.insert_dummy(key(1, 0), 1);
         assert!(cache.contains(key(1, 0)));
-        cache.put_with_bytes(key(2, 0), Arc::new(RenderImage::new(Vec::new())), 1);
+        cache.put_with_bytes(key(2, 0), Arc::new(RenderImage::new(Vec::new())), 1, &(0..0));
         assert!(cache.contains(key(1, 0)));
         // A single oversized entry evicts everything, including older pages.
         let mut bytes = PageCache::default();
@@ -1273,6 +1284,34 @@ mod tests {
         bytes.insert_dummy(key(1, 0), MAX_CACHE_BYTES / 2 + 1);
         assert_eq!(bytes.entries.len(), 1);
         assert!(bytes.bytes <= MAX_CACHE_BYTES);
+    }
+
+    #[test]
+    fn pages_on_screen_stay_cached_over_the_byte_cap_and_replace_their_older_level() {
+        let key = |page, level| PageKey { page, level };
+        let big = MAX_CACHE_BYTES / 2 - 1;
+        let dummy = || Arc::new(RenderImage::new(Vec::new()));
+        let mut cache = PageCache::default();
+        // Three pages on screen of 32 MB each: 96 MB, over the 64 MB cap, and none is evicted
+        // (evicting one is a render that the settle step then asks for again).
+        let visible = 0..3;
+        cache.put_with_bytes(key(9, 0), dummy(), 1, &visible);
+        for page in 0..3 {
+            cache.put_with_bytes(key(page, 4), dummy(), big, &visible);
+        }
+        assert!(cache.contains(key(0, 4)) && cache.contains(key(1, 4)) && cache.contains(key(2, 4)));
+        assert!(!cache.contains(key(9, 0)), "the page that is not on screen goes first");
+        assert!(cache.bytes > MAX_CACHE_BYTES);
+        // The wanted level replaces the older one of a page on screen, not just ages it.
+        cache.put_with_bytes(key(1, 5), dummy(), big, &visible);
+        assert!(cache.contains(key(1, 5)) && !cache.contains(key(1, 4)));
+        assert_eq!(cache.bytes, 3 * big);
+        // A page that left the screen is evictable again, and the count is honoured.
+        let mut cache = PageCache::default();
+        for page in 0..MAX_CACHED_PAGES + 6 {
+            cache.put_with_bytes(key(page, 0), dummy(), 1, &(0..0));
+        }
+        assert!(cache.entries.len() <= MAX_CACHED_PAGES);
     }
 
     #[test]
