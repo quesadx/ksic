@@ -1,6 +1,6 @@
 # Test bundle for GitHub releases: builds with network, so it needs no
-# cargo-sources.json and no Flathub repo. See io.github.quesadx.ksic.flathub.yml
-# for the offline submission manifest; bump both on a release.
+# cargo-sources.json and no Flathub repo. The Flathub submission manifest is
+# written by the maintainer; see docs/PACKAGING.md. Bump both on a release.
 app-id: io.github.quesadx.ksic
 runtime: org.freedesktop.Platform
 runtime-version: "25.08"
