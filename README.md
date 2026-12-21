@@ -11,8 +11,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/quesadx/ksic-notes/releases/latest"><img src="docs/download-flatpak.svg" alt="Download the ksic Flatpak" width="240"></a>
-  <a href="#with-nix"><img src="docs/run-nix.svg" alt="Run ksic with Nix" width="240"></a>
+  <a href="https://github.com/quesadx/ksic-notes/releases/latest"><img src="docs/download-flatpak.svg" alt="Download the ksic Flatpak" width="210"></a>
+  <a href="#with-nix"><img src="docs/run-nix.svg" alt="Run ksic with Nix" width="210"></a>
+  <img src="docs/windows-macos-soon.svg" alt="Windows and macOS builds: coming soon" width="210">
+  <a href="https://ksic.qsdx-cloud.dev/"><img src="docs/on-the-web.svg" alt="Open ksic on the web" width="210"></a>
 </p>
 
 <p align="center">
