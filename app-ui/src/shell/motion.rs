@@ -237,6 +237,8 @@ fn follow_frame(window: &mut Window, last: Instant, tick: FollowTick) {
 /// for the same picture. A slow sway reads as smooth at that pace, and every frame is a
 /// whole window's repaint.
 pub(super) const AMBIENT_FRAME: Duration = Duration::from_millis(50);
+/// How often the sky alone repaints: its drift is a few pixels a second.
+pub(super) const SKY_FRAME: Duration = Duration::from_millis(200);
 
 /// Keeps an ambient figure (the Garden's wind) alive while its surface is rendered: each
 /// render that finds the figure moving asks for one more repaint a frame later. At most one
@@ -247,12 +249,18 @@ pub(super) struct Ambient(Rc<Cell<bool>>);
 
 impl Ambient {
     pub(super) fn request<T: 'static>(&self, cx: &mut Context<T>) {
+        self.request_in(AMBIENT_FRAME, cx);
+    }
+
+    /// The next repaint after `wait`: a figure that moves a pixel a second (the drifting sky)
+    /// needs a frame a fifth of a second, not twenty a second.
+    pub(super) fn request_in<T: 'static>(&self, wait: Duration, cx: &mut Context<T>) {
         if self.0.replace(true) {
             return;
         }
         let pending = self.0.clone();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(AMBIENT_FRAME).await;
+            cx.background_executor().timer(wait).await;
             pending.set(false);
             let _ = this.update(cx, |_, cx| cx.notify());
         })

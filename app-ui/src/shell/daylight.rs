@@ -57,6 +57,9 @@ struct Key {
     shadow_dx: f32,
     shadow_len: f32,
     shadow_alpha: f32,
+    /// How bright the light is, 0..1: the moon is a quarter of the sun. The sky's clouds and haze
+    /// dim with it; the marks keep `glow` so a night Garden stays readable.
+    sun: f32,
 }
 
 /// Midnight: the moon is high, so shadows are short and centred, and the lean that
@@ -69,6 +72,7 @@ const NIGHT: Key = Key {
     shadow_dx: 0.,
     shadow_len: 0.35,
     shadow_alpha: 0.24,
+    sun: 0.22,
 };
 /// Night holds until the first light, so 3:00 is still night and not half dawn.
 const SMALL_HOURS: Key = Key {
@@ -85,6 +89,7 @@ const DAWN: Key = Key {
     shadow_dx: -1.,
     shadow_len: 1.,
     shadow_alpha: 0.3,
+    sun: 0.7,
 };
 const MORNING: Key = Key {
     hour: 8.5,
@@ -94,6 +99,7 @@ const MORNING: Key = Key {
     shadow_dx: -0.5,
     shadow_len: 0.6,
     shadow_alpha: 0.26,
+    sun: 1.,
 };
 /// Plain daylight: no filter, so the theme shows as designed.
 const DAY: Key = Key {
@@ -104,6 +110,7 @@ const DAY: Key = Key {
     shadow_dx: 0.,
     shadow_len: 0.55,
     shadow_alpha: 0.26,
+    sun: 1.,
 };
 const AFTERNOON: Key = Key {
     hour: 15.5,
@@ -113,6 +120,7 @@ const AFTERNOON: Key = Key {
     shadow_dx: 0.5,
     shadow_len: 0.6,
     shadow_alpha: 0.26,
+    sun: 1.,
 };
 const GOLDEN: Key = Key {
     hour: 18.,
@@ -122,6 +130,7 @@ const GOLDEN: Key = Key {
     shadow_dx: 1.,
     shadow_len: 1.,
     shadow_alpha: 0.34,
+    sun: 0.9,
 };
 const DUSK: Key = Key {
     hour: 20.,
@@ -131,6 +140,7 @@ const DUSK: Key = Key {
     shadow_dx: 0.8,
     shadow_len: 0.8,
     shadow_alpha: 0.28,
+    sun: 0.45,
 };
 const LATE: Key = Key {
     hour: 21.5,
@@ -163,6 +173,7 @@ pub(super) struct Daylight {
     shadow_dx: f32,
     shadow_len: f32,
     shadow_alpha: f32,
+    sun: f32,
     on: bool,
 }
 
@@ -181,6 +192,7 @@ impl Daylight {
             shadow_dx: 0.,
             shadow_len: 0.,
             shadow_alpha: 0.,
+            sun: 1.,
             on: false,
         }
     }
@@ -210,6 +222,7 @@ impl Daylight {
             shadow_dx: mix(a.shadow_dx, b.shadow_dx),
             shadow_len: mix(a.shadow_len, b.shadow_len),
             shadow_alpha: mix(a.shadow_alpha, b.shadow_alpha) * k,
+            sun: mix(a.sun, b.sun),
             on: true,
         }
     }
@@ -286,6 +299,38 @@ impl Daylight {
             self.shadow_dx * self.shadow_len * rem * 0.5,
             self.shadow_len * rem * 0.12,
         )
+    }
+}
+
+/// What the sky takes from the hour: which way the light leans, how bright it is and its tones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SkyLight {
+    /// Where a shadow lands per unit of height (x east, y south): the same lean the plants' shadows use.
+    pub(super) lean: (f32, f32),
+    pub(super) sun: f32,
+    /// How much of the hour's tones a cloud takes, 0..1 (0 is plain daylight).
+    pub(super) strength: f32,
+    pub(super) glow: f32,
+    /// The hour's shade, mid and light tones.
+    pub(super) tones: [[f32; 3]; 3],
+}
+
+impl Daylight {
+    /// The light the sky is drawn in. With the grade off the sky stays in plain noon light, so the
+    /// clouds do not vanish with the colour grade.
+    pub(super) fn sky(&self) -> SkyLight {
+        let (dx, len) = if self.on {
+            (self.shadow_dx, self.shadow_len)
+        } else {
+            (0., 0.55)
+        };
+        SkyLight {
+            lean: (dx * len * 0.5, len * 0.12),
+            sun: self.sun,
+            strength: self.strength,
+            glow: self.glow,
+            tones: self.tones,
+        }
     }
 }
 

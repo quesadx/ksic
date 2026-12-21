@@ -27,7 +27,10 @@ fn the_garden_opens_from_its_rail_cell_and_from_the_palette(cx: &mut TestAppCont
             }
         });
         window.render_frame(cx);
-        assert_eq!(command_rows(window), ["Go to garden", "Toggle garden wind"]);
+        assert_eq!(
+            command_rows(window),
+            ["Go to garden", "Toggle garden wind", "Toggle garden sky"]
+        );
         window.press("enter", cx);
     })
     .expect("garden from the palette");
@@ -371,6 +374,8 @@ fn the_time_of_day_command_cycles_and_pins_the_garden_light(cx: &mut TestAppCont
 fn the_wind_asks_for_frames_only_while_it_moves_the_garden(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    // The sky drifts on its own clock; this test is about the wind's.
+    cx.update(|cx| shell.update(cx, |shell, _| shell.layout.garden_sky = false));
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.show_garden(window, cx));
@@ -444,6 +449,65 @@ fn the_wind_asks_for_frames_only_while_it_moves_the_garden(cx: &mut TestAppConte
     cx.executor().advance_clock(motion::AMBIENT_FRAME * 4);
     cx.run_until_parked();
     assert!(!asks(cx), "reduced motion settles the wind at once");
+}
+
+#[gpui_kit::test]
+fn the_sky_bakes_once_off_the_ui_thread_drifts_slowly_and_switches_off(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    // Start with the sky off, so the first bake is the one this test watches.
+    cx.update(|cx| shell.update(cx, |shell, _| shell.layout.garden_sky = false));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+    let baked = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            shell
+                .read(cx)
+                .garden_view()
+                .is_some_and(|view| view.sky_baked())
+        })
+        .expect("a frame")
+    };
+
+    assert!(!baked(cx), "off, nothing is baked");
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_garden_sky(cx)));
+    // The first frame asks for a bake and paints no sky; the next one has it.
+    assert!(
+        !baked(cx),
+        "the bake runs off the UI thread, not in the frame"
+    );
+    cx.run_until_parked();
+    assert!(baked(cx), "the baked tiles land");
+
+    // With the wind dead and only the sky moving, the loop runs a slow clock, not twenty frames.
+    let asks = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            shell
+                .read(cx)
+                .garden_view()
+                .is_some_and(|view| view.wind_pending())
+        })
+        .expect("a frame")
+    };
+    assert!(asks(cx), "the drifting sky asks for a frame");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.executor().advance_clock(motion::SKY_FRAME * 2);
+    cx.run_until_parked();
+    assert!(!asks(cx), "reduced motion freezes the drift");
+    cx.update(|cx| cx.set_reduce_motion(false));
+
+    // Off again, nothing is painted or asked for.
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_garden_sky(cx)));
+    cx.executor().advance_clock(motion::SKY_FRAME * 2);
+    cx.run_until_parked();
+    assert!(!asks(cx), "off, the sky does not repaint the garden");
 }
 
 #[gpui_kit::test]

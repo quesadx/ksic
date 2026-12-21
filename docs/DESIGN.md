@@ -384,6 +384,30 @@ so zoom scales the whole app.
   wind`) and reduced motion all draw the world exactly as before. The welcome preview and
   the Legend's pictures stand in dead air; the Legend's last line names the wind now
   (`Still`, `Light`, `Breezy`, `Windy`, or `Off`).
+- Garden sky (M62-004): the world has a sky, and it carries no data. A raymarch through a
+  periodic 3D noise volume (a slab of clouds 7 to 16 rems up, a flat base under a rounded top)
+  is **baked** off the UI thread into one 256 by 128 tile (with a one-texel wrapped
+  border, so the GPU's bilinear filter meets its neighbour with no seam) that covers 96 by 48
+  rems and repeats. The GPU composites them every frame as textured quads laid on whole
+  pixels, so a frame costs a few quads; the march runs again only when the light changes
+  (once a minute, a theme change, a new day). One image holds two layers, composited at bake
+  time because they lie at the same place and drift together. The **ground** layer lies over the plants:
+  cloud shadows (a march up the sun's ray, the lean the plants' own shadows use, softened by
+  a penumbra, strong only where the cloud is thick), a low mist in the hour's tone and light
+  shafts that hang from cloud edges down the sun's ray, strongest when it is low. The **cloud**
+  layer lies over that: each cloud is a view ray down through the slab (Beer-Lambert), lit by
+  a march to the sun and by the cloud's own thickness as a bump (the side toward the sun
+  glows, the far side sinks), a pale halo of bloom round the sunlit rims. Cloud, bloom and shadow together never hide
+  more than 75% of a plant. The hour sets the colours (golden hour amber over red shadows, dawn
+  coral over plum, night a dim blue haze a quarter as bright); the day's date sets how much of
+  the sky is cloud and how thick the mist is. Both layers are straight-alpha (the sprite shader
+  has no additive blend), so light is a pale colour and shade a dark one. Drift is a function of
+  the clock (240 tile widths a day across, 60 down, so it never steps at midnight) and the same
+  in every window; the sky is locked to the world, so panning and zooming carry clouds and their
+  shadows together. Reduced motion freezes the drift (the clouds stay); View > Garden sky off
+  (saved in the layout file; the command `Toggle garden sky`) bakes and paints nothing. The
+  first-run welcome preview and the Legend's pictures have no sky. shortcut: the march is on
+  the CPU (the GPU only composites); a shader pass needs a vendored-GPUI patch and an ADR.
 - Every view header (the Calendar's) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
   because the tab's close control closes the view. Other toolbars, pane headers and the
@@ -535,7 +559,9 @@ when the platform asks for reduced motion.
   more repaint 50 ms later (20 frames a second on a timer, not the display's rate: a slow
   sway reads as smooth at that pace and every frame is a whole window). An
   inactive window, another tab, View > Garden wind off and reduced motion ask for nothing,
-  so the loop ends by itself and a quiet app keeps its few wake-ups a second.
+  so the loop ends by itself and a quiet app keeps its few wake-ups a second. With the wind
+  dead and only the sky drifting (View > Garden wind off), the loop runs at one repaint every
+  200 ms, since the clouds move a few pixels a second.
 - **Glides.** Mouse-wheel line steps are taken back from GPUI and replayed over 150 ms
   ease-out, and steps add up; touchpad pixel scrolling passes through. The Garden's pan
   eases after its target on the same figure (95% of the gap in 150 ms), and a tree drag

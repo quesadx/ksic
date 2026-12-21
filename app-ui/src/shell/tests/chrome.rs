@@ -770,6 +770,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Readable line width",
                 "Smooth scrolling",
                 "Garden wind",
+                "Garden sky",
                 "Show file extensions",
                 "Backlinks, outline and events",
                 "Sidebar",
@@ -960,6 +961,44 @@ fn view_menu_switches_the_garden_wind_and_persists(cx: &mut TestAppContext) {
                 .any(|(label, _)| *label == "Toggle garden wind")
         );
     });
+}
+
+#[gpui_kit::test]
+fn view_menu_switches_the_garden_sky_and_persists(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    let state = tempfile::tempdir().expect("state dir");
+    let layout_path = state.path().join("layout");
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| shell.read(cx).layout.garden_sky),
+        "on by default"
+    );
+
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("menu-view-garden-sky").selected(), Some(true));
+        window.click("menu-view-garden-sky", cx);
+        window.render_frame(cx);
+    })
+    .expect("switch the sky off");
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| shell.read(cx).layout.garden_sky));
+    let saved = fs::read_to_string(&layout_path).expect("saved layout");
+    assert!(saved.contains("garden_sky=0"), "{saved}");
+    assert!(!Layout::load(&layout_path).garden_sky);
 }
 
 #[gpui_kit::test]

@@ -17,7 +17,7 @@ pub(super) const STILL: f32 = 0.04;
 const CALM: f32 = 0.06;
 
 /// A day's wind: its character from its date, its slow course through the hours.
-fn day_seed(date: jiff::civil::Date) -> u64 {
+pub(super) fn day_seed(date: jiff::civil::Date) -> u64 {
     let key = ((date.year() as u64) << 16) | ((date.month() as u64) << 8) | date.day() as u64;
     key.wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }

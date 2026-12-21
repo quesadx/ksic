@@ -480,6 +480,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_garden_wind(cx);
                     }
+                    CommandId::ToggleGardenSky => {
+                        self.close_palette(window, cx);
+                        self.toggle_garden_sky(cx);
+                    }
                     CommandId::ToggleShowExtensions => {
                         self.close_palette(window, cx);
                         self.toggle_show_extensions(cx);
