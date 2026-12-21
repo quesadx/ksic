@@ -462,14 +462,6 @@ impl Shell {
             |this, _, cx| this.toggle_garden_wind(cx),
         ));
         rows.push(self.menu_item(
-            "menu-view-garden-sky",
-            "Garden sky",
-            self.vault.is_some(),
-            self.layout.garden_sky,
-            cx,
-            |this, _, cx| this.toggle_garden_sky(cx),
-        ));
-        rows.push(self.menu_item(
             "menu-view-file-extensions",
             "Show file extensions",
             true,

@@ -5,7 +5,6 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use super::daylight::{Daylight, Role, local_minutes};
@@ -23,7 +22,6 @@ use wind::Wind;
 mod flowers;
 mod legend;
 mod marks;
-mod sky;
 mod wind;
 
 /// A loaded garden, ordered bed by bed so a plant index is also its display order.
@@ -120,8 +118,6 @@ pub(super) struct GardenView {
     pub legend_hidden: bool,
     /// Keeps the frames coming while the wind moves the world.
     wind_loop: motion::Ambient,
-    /// The baked sky, and the light it was baked for.
-    sky: Rc<RefCell<SkyState>>,
     /// How much the world is scaled; the Garden's own, not the window zoom.
     /// shortcut: not saved between sessions, upgrade if people want it kept.
     pub zoom: f32,
@@ -129,15 +125,6 @@ pub(super) struct GardenView {
     /// or a new window reads nothing again. `None` before the first load and after a
     /// failed one.
     epoch: Option<u64>,
-}
-
-/// The sky's baked tiles and what they were baked for.
-#[derive(Default)]
-struct SkyState {
-    look: Option<sky::Look>,
-    tiles: Option<Arc<sky::Tiles>>,
-    /// A bake is running off the UI thread: no second one starts until it lands.
-    baking: bool,
 }
 
 /// Counts the changes that could alter what the Garden shows: a save, a rename, a move, a
@@ -198,7 +185,6 @@ impl Default for GardenView {
             bed_drag: None,
             legend_hidden: true,
             wind_loop: motion::Ambient::default(),
-            sky: Rc::default(),
             zoom: 1.,
             epoch: None,
         }
@@ -1677,55 +1663,6 @@ impl Shell {
         }
     }
 
-    /// The sky for this frame: the baked tiles where the drift has them, or none when it is
-    /// off in View. A look that has moved on (the hour, the theme, a new day) starts one bake
-    /// off the UI thread; the old tiles keep painting until the new ones land.
-    fn garden_sky(
-        &self,
-        view: &GardenView,
-        colors: PlantColors,
-        cx: &mut Context<Self>,
-    ) -> Option<sky::Sky> {
-        if !self.layout.garden_sky {
-            // Off holds nothing: the tiles go, and a switch back on bakes afresh.
-            *view.sky.borrow_mut() = SkyState::default();
-            return None;
-        }
-        let now = jiff::ZonedDateTime::now();
-        let look = sky::Look::new(colors.day, colors.background, now.date());
-        let state = Rc::clone(&view.sky);
-        let start = {
-            let mut state = state.borrow_mut();
-            let start = state.look != Some(look) && !state.baking;
-            state.baking |= start;
-            start
-        };
-        if start {
-            cx.spawn(async move |this, cx| {
-                let tiles = cx.background_spawn(async move { sky::bake(&look) }).await;
-                {
-                    let mut state = state.borrow_mut();
-                    state.tiles = tiles.map(Arc::new).or(state.tiles.take());
-                    state.look = Some(look);
-                    state.baking = false;
-                }
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
-        let tiles = view.sky.borrow().tiles.clone()?;
-        // Reduced motion freezes the drift where midnight starts it; the clouds stay.
-        let secs = if cx.reduce_motion() {
-            0.
-        } else {
-            sky::secs_of(&now)
-        };
-        Some(sky::Sky {
-            tiles,
-            drift: sky::drift_at(secs),
-        })
-    }
-
     /// What the Legend calls the wind: its strength, or why there is none.
     fn wind_label(&self, wind: Wind) -> &'static str {
         if self.layout.garden_wind {
@@ -1744,28 +1681,13 @@ impl Shell {
         // ask for the next frame. An inactive window keeps its last picture and costs
         // nothing; the first render after it is active again starts the loop.
         let wind = self.garden_wind(cx);
-        let (muted, colors) = {
-            let theme = cx.theme();
-            (
-                theme.muted_foreground,
-                PlantColors::of(theme, self.daylight()).graded(),
-            )
-        };
-        let loaded = matches!(view.state, GardenLoad::Loaded(_));
-        let sky = if loaded {
-            self.garden_sky(view, colors, cx)
-        } else {
-            None
-        };
-        if loaded && window.is_window_active() {
-            if wind.moving() {
-                view.wind_loop.request(cx);
-            } else if sky.is_some() && !cx.reduce_motion() {
-                // Only the sky moves: a slow clock is enough.
-                view.wind_loop.request_in(motion::SKY_FRAME, cx);
-            }
+        if wind.moving() && window.is_window_active() && matches!(view.state, GardenLoad::Loaded(_))
+        {
+            view.wind_loop.request(cx);
         }
         let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let colors = PlantColors::of(theme, self.daylight()).graded();
         // `ui_rem` sizes the chrome; `rem` the world, which the garden's zoom scales.
         let ui_rem = f32::from(window.rem_size());
         let rem = ui_rem * view.zoom;
@@ -1992,7 +1914,6 @@ impl Shell {
                                         selected,
                                         arrange: arrange.as_ref(),
                                         wind,
-                                        sky: sky.clone(),
                                     },
                                     origin,
                                     [-pan_x, -pan_y, -pan_x + w, -pan_y + h],
@@ -2505,12 +2426,6 @@ impl Shell {
 }
 
 impl GardenView {
-    /// Whether the sky has baked tiles to paint.
-    #[cfg(test)]
-    pub(super) fn sky_baked(&self) -> bool {
-        self.sky.borrow().tiles.is_some()
-    }
-
     /// Whether the wind has a repaint waiting.
     #[cfg(test)]
     pub(super) fn wind_pending(&self) -> bool {
@@ -2822,7 +2737,6 @@ fn paint(
         selected,
         arrange,
         wind,
-        sky,
     } = marks;
     // The rem the layout was made for, so a zoomed world paints at its own scale.
     let rem = layout
@@ -2951,10 +2865,6 @@ fn paint(
     }
     shadows.paint(colors, window);
     plants.paint(colors, selected.is_some(), window);
-    // Over the world, under the marks that point at things: clouds, their shadows and the mist.
-    if let Some(sky) = &sky {
-        sky.paint(origin, view, rem, window);
-    }
 
     // The selected tile outlined in accent: one marker, iso-native.
     if let Some(selected) = selected
@@ -2980,8 +2890,6 @@ struct Marks<'a> {
     arrange: Option<&'a Arrange>,
     /// The wind the world stands in.
     wind: Wind,
-    /// The clouds over it, if the sky is on and baked.
-    sky: Option<sky::Sky>,
 }
 
 /// What arrange mode adds to the painted world.

@@ -2,10 +2,6 @@
 
 ## Where we are
 
-**The Garden has a sky** ([M62-004](tasks/M62-004-garden-sky.md)): volumetric clouds, shadows on the beds, mist, light shafts and bloom,
-baked off the UI thread and composited by the GPU; View > Garden sky switches it off. The raymarch is on the CPU; a GPU pass is
-[M62-005](tasks/M62-005-garden-sky-gpu-pass.md) (needs an ADR and sign-off).
-
 **0.1.5-preview is released** ([M62-001](tasks/M62-001-release-0.1.5.md), PERFORMANCE.md Run 30): the performance campaign.
 It follows 0.1.4-preview ([M57-001](tasks/M57-001-release-0.1.4.md): 375 themes and the instant picker, 61 ms to first
 frame, 9.9 MB idle, Run 22). The campaign: M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27); M61-006 made a Garden carry step 31x and a first layout 5x to 80x cheaper, took 22 MB off its first open at 50,000 notes,
