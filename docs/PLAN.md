@@ -90,6 +90,14 @@ Then, in this order:
 
 Calendar ([M63-001](tasks/M63-001-calendar-polish.md) done: end dates, date jump, double-click to add, icons for repeats, bands for spans): follow-ups [M63-002](tasks/M63-002-repeat-end-and-interval.md) (repeat end and interval) and [M63-003](tasks/M63-003-week-time-grid.md) (time-grid Week view), not scheduled.
 
+Code blocks that run (Python first, Jupyter-like, behind a per-vault trust), not scheduled until the user signs off
+[D-0075](decisions/0075-run-code-blocks-behind-vault-trust.md): [M64-001](tasks/M64-001-code-trust.md) (trust gate and
+the performance baseline), [M64-002](tasks/M64-002-code-kernel.md) (kernel),
+[M64-003](tasks/M64-003-run-ui.md) (Run chip, trust dialog, output panel),
+[M64-004](tasks/M64-004-run-performance-gate.md) (budgets; nothing ships before it),
+[M64-005](tasks/M64-005-run-outputs-and-figures.md) (saved outputs, figures, tables),
+[M64-006](tasks/M64-006-inline-output-spike.md) (spike: inline output).
+
 Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
 [M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it),
 [M61-014](tasks/M61-014-editor-page-up-down.md) (Page Up/Down do nothing in the editor).
