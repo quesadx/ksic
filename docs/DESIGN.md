@@ -238,13 +238,28 @@ so zoom scales the whole app.
 - Calendar: a 32px header with previous/title/next, Today, a category filter when the
   loaded events define categories, New event and Month/Week; the grid fills the tab and
   the Day panel is its right column (under the grid when narrow, at most 40% of the pane
-  high so the grid stays readable at the minimum window). A month cell lists up
-  to three events, then `+n`; today stays accent. The Day panel lists all-day events,
-  then timed events, as shared item rows; an event row opens the editor and its link
-  button opens the linked note. An empty
+  high so the grid stays readable at the minimum window). The title is a ghost button
+  that opens the shared date picker on the selected day (G), so any date is one step
+  away; the previous, next and New event tooltips carry their keys (PageUp, PageDown,
+  N). Day numbers and weekday heads are left-aligned in both views; today's number is a
+  filled accent square (the one fill of the accent besides all-day bands), and a day of
+  another month is muted along with its events. A month cell lists as many events as its
+  height holds (at least three and `+n more`, at most eight, estimated from the window
+  height and zoom), then `+n more`. Timed events lead with a muted time; a repeating one
+  ends with a 12px Lucide repeat icon. All-day and multi-day events sit on a wash of the
+  accent (`theme::accent_wash`): a span names itself on its first day and on each week's
+  Monday, and every covered day keeps the band so the span reads as one. No glyph
+  markers: repeats and continuations are an icon and words (`, repeats`, `, continued`
+  in the accessible label). One click selects a day; a double-click also opens a new
+  event on it (the form is unsaved until Save). The Day panel lists all-day events, then
+  timed events, as shared item rows (a repeating event's metadata starts with
+  `Repeats`); an event row opens the editor and its link button opens the linked note.
+  An empty day reads `Nothing on this day`, a hint and a `New event` action. An empty
   calendar is still a calendar: the grid, the header (with New event) and the Day panel
-  always draw, the Day panel reads Nothing on this day, and saving the first event
-  creates `calendar/`. The grid holds its place while events load.
+  always draw, and saving the first event creates `calendar/`. The grid holds its place
+  while events load. The event form pairs Date with End date (`Same day` until one is
+  chosen; the picker's `No date` returns to it) and Time with End time; moving the start
+  moves the end date with it, and an end before the start is refused in the picker.
 - Note tabs: one 32px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
@@ -605,7 +620,7 @@ anatomy is recorded here.
   |---|---|---|---|
   | Note | `Loading note…` | `No note open` / choose or start one / New note | message + Retry |
   | Home Today | `Loading calendar…` | `Nothing today` | message + Retry (inline) |
-  | Calendar | `Loading calendar…` | the grid always draws; Day panel `Nothing on this day` | message + Retry |
+  | Calendar | `Loading calendar…` | the grid always draws; Day panel `Nothing on this day` / `Press N or double-click a day to add an event.` / New event | message + Retry |
   | Garden | `Loading garden…` | `No plants yet` / `Every note grows a plant here.` / New note | message + Retry |
   | PDF viewer | `Loading PDF…` | `No pages` / `This PDF has no pages to show.` / n/a | message + Retry |
   | Sidebar tree | n/a | `No notes yet` / `Create one to start writing.` / New note, New folder | message + Retry |

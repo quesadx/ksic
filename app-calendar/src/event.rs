@@ -33,6 +33,11 @@ pub struct EventFields {
     /// (overnight). `Some` sets it on create and replaces the stored end on update; `None`
     /// keeps whatever is stored ([`CalendarFile::clear_end`] drops it).
     pub end: Option<Time>,
+    /// The last day an event covers (inclusive), for one that spans days. An all-day event
+    /// ends the day after it in `DTEND` (RFC 5545); a timed one needs `end` too and ends
+    /// on this day at that time. A day after `date` sets the span; `date` itself makes it
+    /// one day; before `date` is an error. `None` keeps whatever is stored.
+    pub end_date: Option<Date>,
     /// Vault-relative note or folder; empty means no link.
     pub link: Option<String>,
     /// Free-text categories written as one `CATEGORIES` entry.
@@ -181,14 +186,16 @@ impl CalendarFile {
         event.add_dtstamp(utc_partial(Timestamp::now()));
         event.add_property(ICalendarProperty::Summary, fields.summary.as_str());
         set_start(&mut event, &start(fields, EventZone::Floating));
-        if let (Some(end), Some(time)) = (fields.end, fields.time) {
-            set_end(
+        match wanted_end(fields)? {
+            Wanted::Keep | Wanted::Drop => {}
+            Wanted::Date(end) => set_end(&mut event, &EventEnd::Date(end))?,
+            Wanted::Timed(local) => set_end(
                 &mut event,
                 &EventEnd::DateTime {
-                    local: timed_end(fields.date, time, end),
+                    local,
                     zone: EventZone::Floating,
                 },
-            )?;
+            )?,
         }
         set_link(&mut event, fields.link.as_deref());
         set_categories(&mut event, &fields.categories);
@@ -397,8 +404,8 @@ impl CalendarFile {
         } else {
             None
         };
-        let new_end = match (fields.end, fields.time) {
-            (Some(end), Some(time)) => {
+        let new_end = match wanted_end(fields)? {
+            Wanted::Timed(shown) => {
                 let old_end = match &old.end {
                     Some(EventEnd::DateTime {
                         local,
@@ -407,11 +414,13 @@ impl CalendarFile {
                     _ => None,
                 };
                 EndUpdate::Set(EventEnd::DateTime {
-                    local: stored(old_end, timed_end(fields.date, time, end)),
+                    local: stored(old_end, shown),
                     zone,
                 })
             }
-            _ => shifted_end(&old, &new_start)?,
+            Wanted::Date(end) => EndUpdate::Set(EventEnd::Date(end)),
+            Wanted::Drop => EndUpdate::Drop,
+            Wanted::Keep => shifted_end(&old, &new_start)?,
         };
         let event = &mut self.inner.components[index];
 
@@ -535,6 +544,48 @@ fn timed_end(date: Date, start: Time, end: Time) -> jiff::civil::DateTime {
         date
     };
     day.to_datetime(end)
+}
+
+/// What the fields ask of DTEND.
+enum Wanted {
+    /// Nothing: a new event has no end, an edited one keeps its (shifted) end.
+    Keep,
+    /// An all-day event that now covers one day.
+    Drop,
+    /// An all-day `DTEND`, already exclusive.
+    Date(Date),
+    /// A timed `DTEND` on the viewer's clock.
+    Timed(jiff::civil::DateTime),
+}
+
+fn wanted_end(fields: &EventFields) -> Result<Wanted, Error> {
+    if fields.end_date.is_some_and(|last| last < fields.date) {
+        return Err(Error::InvalidEvent(
+            "the end date is before the start date".to_owned(),
+        ));
+    }
+    // A day after the start; the start day itself is the same as no span.
+    let later = fields.end_date.filter(|last| *last > fields.date);
+    Ok(match (fields.time, fields.end) {
+        (None, _) => match (fields.end_date, later) {
+            (None, _) => Wanted::Keep,
+            (Some(_), None) => Wanted::Drop,
+            (Some(_), Some(last)) => Wanted::Date(
+                last.tomorrow()
+                    .map_err(|error| Error::InvalidEvent(error.to_string()))?,
+            ),
+        },
+        (Some(time), Some(end)) => Wanted::Timed(match later {
+            Some(last) => last.to_datetime(end),
+            None => timed_end(fields.date, time, end),
+        }),
+        (Some(_), None) if later.is_some() => {
+            return Err(Error::InvalidEvent(
+                "a timed event that ends on another day needs an end time".to_owned(),
+            ));
+        }
+        (Some(_), None) => Wanted::Keep,
+    })
 }
 
 fn start(fields: &EventFields, zone: EventZone) -> EventTime {
@@ -745,6 +796,7 @@ mod tests {
             date,
             time,
             end: None,
+            end_date: None,
             link: None,
             categories: Vec::new(),
             location: None,
@@ -1402,5 +1454,136 @@ mod tests {
         );
         assert!(event.end.is_none() && !text.contains("DTEND"), "{text}");
         assert!(file.set_repeat("other@example.com", None).is_err());
+    }
+
+    #[test]
+    fn an_all_day_span_writes_an_exclusive_end_and_reopens_as_the_same_last_day() {
+        let mut trip = fields("Trip", date(2026, 12, 24), None);
+        trip.end_date = Some(date(2026, 12, 27));
+        let mut file = CalendarFile::from_event("trip@example.com", &trip).expect("create");
+        let written = file.to_ical();
+        assert!(written.contains("DTEND;VALUE=DATE:20261228"), "{written}");
+        assert_eq!(
+            parse_event(&written).end,
+            Some(EventEnd::Date(date(2026, 12, 28)))
+        );
+
+        // Shortening it to its first day drops the end: one day is no span.
+        trip.end_date = Some(date(2026, 12, 24));
+        file.update_event("trip@example.com", &trip, &TimeZone::UTC)
+            .expect("shorten");
+        assert!(!file.to_ical().contains("DTEND"), "{}", file.to_ical());
+    }
+
+    #[test]
+    fn a_timed_span_ends_on_its_last_day_and_needs_an_end_time() {
+        let mut camp = fields("Camp", date(2026, 12, 24), Some(time(9, 0, 0, 0)));
+        camp.end_date = Some(date(2026, 12, 26));
+        let Err(refused) = CalendarFile::from_event("camp@example.com", &camp) else {
+            panic!("a timed span without an end time is refused");
+        };
+        assert!(
+            refused.to_string().contains("needs an end time"),
+            "{refused}"
+        );
+
+        camp.end = Some(time(8, 0, 0, 0));
+        let file = CalendarFile::from_event("camp@example.com", &camp).expect("create");
+        let written = file.to_ical();
+        assert!(written.contains("DTEND:20261226T080000"), "{written}");
+    }
+
+    #[test]
+    fn an_end_date_before_the_start_is_refused() {
+        let mut bad = fields("Bad", date(2026, 12, 24), None);
+        bad.end_date = Some(date(2026, 12, 23));
+        let Err(error) = CalendarFile::from_event("bad@example.com", &bad) else {
+            panic!("an end before the start is refused");
+        };
+        assert!(error.to_string().contains("before the start"), "{error}");
+    }
+
+    #[test]
+    fn an_edit_without_an_end_date_keeps_and_shifts_a_stored_span() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261227\r\nSUMMARY:Trip\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+        let mut edited = fields("Trip", date(2026, 12, 25), None);
+        file.update_event("one@example.com", &edited, &TimeZone::UTC)
+            .expect("move");
+        let written = file.to_ical();
+        assert!(written.contains("DTSTART;VALUE=DATE:20261225"), "{written}");
+        assert!(written.contains("DTEND;VALUE=DATE:20261228"), "{written}");
+
+        // Switching to timed gives the old date end the wrong value type, so it goes.
+        edited.time = Some(time(9, 0, 0, 0));
+        file.update_event("one@example.com", &edited, &TimeZone::UTC)
+            .expect("timed");
+        assert!(!file.to_ical().contains("DTEND"), "{}", file.to_ical());
+    }
+
+    mod span_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            /// Whatever span the form writes is the span the file reads back, for an
+            /// all-day event (exclusive `DTEND`) and a timed one, created or edited.
+            #[test]
+            fn the_written_span_reads_back(
+                offset in 0i64..400,
+                length in 0i64..40,
+                start_hour in 0i8..24,
+                end_hour in 0i8..24,
+                timed in any::<bool>(),
+            ) {
+                let first = date(2026, 1, 1) + Span::new().days(offset);
+                let last = first + Span::new().days(length);
+                let mut spec = fields("Span", first, None);
+                spec.end_date = Some(last);
+                if timed {
+                    spec.time = Some(time(start_hour, 0, 0, 0));
+                    spec.end = Some(time(end_hour, 0, 0, 0));
+                }
+                let made = CalendarFile::from_event("span@example.com", &spec);
+                if timed && length == 0 && end_hour == start_hour {
+                    // Same-day end equal to the start is the form's job to refuse; the
+                    // domain wraps it to the next day, which still reads back as an end.
+                    prop_assert!(made.is_ok());
+                    return Ok(());
+                }
+                let mut file = made.expect("create");
+                let event = parse_event(&file.to_ical());
+                let shown_last = match &event.end {
+                    None => event.start.date(),
+                    Some(EventEnd::Date(end)) => end.yesterday().expect("day"),
+                    Some(EventEnd::DateTime { local, .. }) => local.date(),
+                    Some(EventEnd::Duration(_)) => unreachable!("never written"),
+                };
+                if timed && length == 0 && end_hour < start_hour {
+                    prop_assert_eq!(shown_last, first.tomorrow().expect("day"));
+                } else {
+                    prop_assert_eq!(shown_last, last);
+                }
+
+                // Edit it to a different length and read that back too.
+                spec.end_date = Some(first + Span::new().days(length + 1));
+                if timed {
+                    spec.end = Some(time(12, 0, 0, 0));
+                }
+                file.update_event("span@example.com", &spec, &TimeZone::UTC).expect("edit");
+                let event = parse_event(&file.to_ical());
+                let shown_last = match &event.end {
+                    Some(EventEnd::Date(end)) => end.yesterday().expect("day"),
+                    Some(EventEnd::DateTime { local, .. }) => local.date(),
+                    other => panic!("an end is written: {other:?}"),
+                };
+                prop_assert_eq!(shown_last, first + Span::new().days(length + 1));
+            }
+        }
     }
 }

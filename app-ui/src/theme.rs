@@ -35,6 +35,12 @@ pub(crate) fn accent(theme: &Theme) -> Hsla {
     theme.colors.ring
 }
 
+/// A quiet wash of the accent: the fill behind all-day and multi-day events in the grid.
+/// It is the accent at low opacity so every theme keeps its own hue.
+pub(crate) fn accent_wash(theme: &Theme) -> Hsla {
+    accent(theme).opacity(0.16)
+}
+
 /// The built-in themes' accent for a mode.
 pub(crate) fn builtin_accent(dark: bool) -> Hsla {
     rgb(if dark { ACCENT } else { ACCENT_LIGHT }).into()

@@ -178,7 +178,7 @@ impl Shell {
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let text = item.day_text_on(today);
+        let text = item.text_on(today);
         let marker = if today == item.start {
             item.time.as_deref().unwrap_or_default().to_owned()
         } else {
@@ -189,7 +189,12 @@ impl Shell {
             .filter(|_| !marker.is_empty())
             .unwrap_or(&text)
             .to_owned();
-        let context = item.categories.join(", ");
+        let categories = item.categories.join(", ");
+        let context = match (item.recurring, categories.is_empty()) {
+            (false, _) => categories,
+            (true, true) => "Repeats".to_owned(),
+            (true, false) => format!("Repeats - {categories}"),
+        };
         let meta = item_row_meta(&context, "");
         let spec = ItemRow {
             id: format!("home-event-{position}"),

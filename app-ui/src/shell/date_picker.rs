@@ -2,7 +2,7 @@
 //!
 //! One component serves every date input. The model is plain data so its keys and
 //! choices are unit-tested without a window; the shell owns the one open picker and a
-//! `DateTarget` says what a choice writes: today only the event form's date.
+//! `DateTarget` says what a choice writes: the event form's dates and the Calendar's jump.
 
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -15,6 +15,10 @@ use super::*;
 pub(super) enum DateTarget {
     /// The date field of the open event form.
     EventDate,
+    /// The end date field of the open event form; clearing makes it a one-day event.
+    EventEndDate,
+    /// The Calendar's title: jump the grid and the selected day to the chosen date.
+    CalendarJump,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +60,9 @@ pub(super) struct DatePicker {
     stage: Stage,
     /// A refused write, shown under the choices until the next attempt.
     pub(super) message: Option<String>,
+    /// Where "Pick a date" opens when the field is empty and today is not the useful
+    /// place, such as an end date, which belongs near its start.
+    anchor: Option<Date>,
 }
 
 impl DatePicker {
@@ -73,7 +80,13 @@ impl DatePicker {
             clearable: true,
             stage: Stage::Menu(0),
             message: None,
+            anchor: None,
         }
+    }
+
+    pub(super) fn anchored_at(mut self, date: Date) -> Self {
+        self.anchor = Some(date);
+        self
     }
 
     pub(super) fn choices(&self) -> Vec<DateChoice> {
@@ -127,7 +140,7 @@ impl DatePicker {
     pub(super) fn choose(&mut self, choice: DateChoice) -> PickerOutcome {
         match choice {
             DateChoice::Pick => {
-                let start = self.current.unwrap_or(self.today);
+                let start = self.current.or(self.anchor).unwrap_or(self.today);
                 self.stage = Stage::Month(start);
                 PickerOutcome::Stay
             }
@@ -286,6 +299,8 @@ impl Shell {
                 };
                 match target {
                     DateTarget::EventDate => self.apply_event_date(date, window, cx),
+                    DateTarget::EventEndDate => self.apply_event_end_date(date, window, cx),
+                    DateTarget::CalendarJump => self.apply_calendar_jump(date, window, cx),
                 }
             }
         }

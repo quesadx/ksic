@@ -84,6 +84,8 @@ Then, in this order:
 4. [M60-001](tasks/M60-001-windows-build.md) — Windows build.
 5. [M60-002](tasks/M60-002-macos-build.md) — macOS build.
 
+Calendar ([M63-001](tasks/M63-001-calendar-polish.md) done: end dates, date jump, double-click to add, icons for repeats, bands for spans): follow-ups [M63-002](tasks/M63-002-repeat-end-and-interval.md) (repeat end and interval) and [M63-003](tasks/M63-003-week-time-grid.md) (time-grid Week view), not scheduled.
+
 Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
 [M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it),
 [M61-014](tasks/M61-014-editor-page-up-down.md) (Page Up/Down do nothing in the editor).

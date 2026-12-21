@@ -111,23 +111,33 @@ impl CalendarItem {
         })
     }
 
-    /// The grid label for one covered day: the start day carries the time and the
-    /// recurrence marker; later days point back at the start.
+    /// The label for one covered day: the start day carries the time, later days only
+    /// the title. Markers (repeats, continued) are drawn as icons or said by
+    /// [`label_on`](Self::label_on), never typed as glyphs.
     pub(crate) fn text_on(&self, date: Date) -> String {
-        if self.is_multi_day() && date != self.start {
-            format!("↳ {}", self.summary)
-        } else {
-            item_text(self)
-        }
-    }
-
-    /// The Day list label: the full title on every covered day.
-    pub(crate) fn day_text_on(&self, date: Date) -> String {
         if self.is_multi_day() && date != self.start {
             self.summary.clone()
         } else {
             item_text(self)
         }
+    }
+
+    /// What a screen reader gets for one covered day: the label and its markers in words.
+    pub(crate) fn label_on(&self, date: Date) -> String {
+        let mut label = self.text_on(date);
+        if self.recurring {
+            label.push_str(", repeats");
+        }
+        if self.is_multi_day() && date != self.start {
+            label.push_str(", continued");
+        }
+        label
+    }
+
+    /// Whether the grid draws this on a band: all-day and multi-day events, which have
+    /// no time to lead their line.
+    pub(crate) fn is_band(&self) -> bool {
+        self.time.is_none() || self.is_multi_day()
     }
 }
 
@@ -308,9 +318,6 @@ pub(crate) fn item_text(item: &CalendarItem) -> String {
         text.push_str(time);
         text.push(' ');
     }
-    if item.recurring {
-        text.push_str("↻ ");
-    }
     text.push_str(&item.summary);
     text
 }
@@ -457,7 +464,7 @@ fn collect(
 ///
 /// All-day `DTEND` is exclusive (RFC 5545), a timed end exactly at midnight does not
 /// cover the next day, and `DURATION` is resolved from the start.
-fn last_day(start: &EventTime, end: Option<&EventEnd>) -> Date {
+pub(crate) fn last_day(start: &EventTime, end: Option<&EventEnd>) -> Date {
     let start_date = start.date();
     let Some(end) = end else {
         return start_date;
@@ -811,16 +818,22 @@ mod tests {
             None,
             date(2026, 11, 25).at(9, 5, 0, 0),
         );
-        assert_eq!(item_text(&item), "09:05 ↻ Standup");
-        assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
+        assert_eq!(item_text(&item), "09:05 Standup");
+        assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 Standup");
+        assert_eq!(item.label_on(date(2026, 11, 25)), "09:05 Standup, repeats");
+        assert!(!item.is_band(), "a timed one-day event leads with its time");
 
         let multi = CalendarItem {
             last: date(2026, 11, 26),
             ..item
         };
-        assert_eq!(multi.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
-        assert_eq!(multi.text_on(date(2026, 11, 26)), "↳ Standup");
-        assert_eq!(multi.day_text_on(date(2026, 11, 26)), "Standup");
+        assert_eq!(multi.text_on(date(2026, 11, 25)), "09:05 Standup");
+        assert_eq!(multi.text_on(date(2026, 11, 26)), "Standup");
+        assert_eq!(
+            multi.label_on(date(2026, 11, 26)),
+            "Standup, repeats, continued"
+        );
+        assert!(multi.is_band(), "a span is drawn as a band");
     }
 
     /// `events_on` and `next_per_event` read a window of the sorted items; they must give
@@ -1099,8 +1112,11 @@ mod tests {
         assert_eq!(data.events_on(date(2026, 12, 2)).count(), 1);
         assert_eq!(data.events_on(date(2026, 12, 3)).count(), 1);
         assert_eq!(data.events_on(date(2026, 12, 4)).count(), 0);
-        assert_eq!(item.text_on(date(2026, 11, 25)), "↻ Series");
-        assert_eq!(item.text_on(date(2026, 11, 26)), "↳ Series");
+        assert_eq!(item.text_on(date(2026, 11, 25)), "Series");
+        assert_eq!(
+            item.label_on(date(2026, 11, 26)),
+            "Series, repeats, continued"
+        );
     }
 
     #[test]

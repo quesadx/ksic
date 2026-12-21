@@ -48,6 +48,9 @@ pub(crate) const SIDEBAR_MAX: f32 = 30.0;
 pub(crate) const DAY_PANEL: f32 = 20.0;
 pub(crate) const DAY_PANEL_STACKED_H: f32 = 16.0;
 pub(crate) const DAY_PANEL_BESIDE_MIN: f32 = 52.0;
+/// What the calendar tab spends on bars above and below the month grid, in rems: top
+/// bar, tab strip, calendar header, weekday row and status bar.
+pub(crate) const CALENDAR_CHROME: f32 = 9.5;
 pub(crate) const MENU: f32 = 15.0;
 pub(crate) const MENU_WIDE: f32 = 24.0;
 pub(crate) const MENU_MAX_H: f32 = 14.0;
@@ -138,6 +141,7 @@ mod tests {
             DAY_PANEL,
             DAY_PANEL_STACKED_H,
             DAY_PANEL_BESIDE_MIN,
+            CALENDAR_CHROME,
             MENU,
             MENU_WIDE,
             MENU_MAX_H,

@@ -40,6 +40,11 @@ impl AppAssets {
 
 impl gpui_kit::AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if path == "icons/repeat.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/repeat.svg"
+            ))));
+        }
         if path == "icons/folder-plus.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/icons/folder-plus.svg"
@@ -551,6 +556,7 @@ mod tests {
             "icons/file-key.svg",
             "icons/file-type.svg",
             "icons/plus.svg",
+            "icons/repeat.svg",
         ] {
             assert!(
                 assets.load(path).ok().flatten().is_some(),

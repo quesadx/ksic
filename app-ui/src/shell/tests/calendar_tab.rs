@@ -183,7 +183,7 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
         // The grid cell and the Day panel both list the timed event.
         assert_eq!(window.find_all_by_label("09:00 Standup").len(), 2);
         // The series repeats on every matching day the grid shows; how many depends on today.
-        assert!(window.find_all_by_label("12:00 ↻ Weekly").len() > 1);
+        assert!(window.find_all_by_label("12:00 Weekly, repeats").len() > 1);
         assert!(window.try_find_by_label("Hidden").is_none());
 
         // Selected day follows the arrow keys; pagedown moves a month and t returns.
@@ -234,7 +234,12 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
         window.press("w", cx);
         assert!(window.try_find("calendar-week-grid").is_some());
         assert_eq!(window.find("calendar-title").label(), Some(week.as_str()));
-        assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 2);
+        // The week pill says it repeats in words; the Day row leads its metadata with it.
+        assert_eq!(window.find_all_by_label("12:00 Weekly, repeats").len(), 1);
+        assert_eq!(
+            window.find("calendar-day-event-0").label(),
+            Some("12:00 Weekly - Repeats")
+        );
 
         window.press("m", cx);
         assert!(window.try_find("calendar-month-grid").is_some());
@@ -371,7 +376,7 @@ fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
         );
         assert_eq!(
             window.find(format!("calendar-event-{next}-0")).label(),
-            Some("↳ Offsite")
+            Some("Offsite, continued")
         );
         assert!(
             window
@@ -401,7 +406,10 @@ fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
         // On a Sunday tomorrow opens the next week, so its pill is not in this grid.
         let continued = usize::from(calendar_view::week_days(today).contains(&next));
         assert_eq!(window.find_all_by_label("Offsite").len(), 2);
-        assert_eq!(window.find_all_by_label("↳ Offsite").len(), continued);
+        assert_eq!(
+            window.find_all_by_label("Offsite, continued").len(),
+            continued
+        );
         assert_eq!(
             shell.read(cx).calendar_tab().map(|view| view.span),
             Some(CalendarSpan::Week)
@@ -582,12 +590,16 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         );
         let title = window.find("calendar-editor-title").bounds();
         let date = window.find("calendar-editor-date").bounds();
+        let end_date = window.find("calendar-editor-end-date").bounds();
         let time = window.find("calendar-editor-time").bounds();
+        let end = window.find("calendar-editor-end").bounds();
         let categories = window.find("calendar-editor-categories").bounds();
         let link = window.find("calendar-editor-link").bounds();
         for (name, field) in [
             ("date", date),
+            ("end date", end_date),
             ("time", time),
+            ("end", end),
             ("categories", categories),
             ("link", link),
         ] {
@@ -596,7 +608,18 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
                 "{name} has the same field height as the title"
             );
         }
-        assert_eq!(date.bottom(), time.bottom(), "paired fields end together");
+        assert_eq!(
+            date.bottom(),
+            end_date.bottom(),
+            "paired fields end together"
+        );
+        assert_eq!(time.bottom(), end.bottom(), "paired fields end together");
+        assert!(
+            time.top() > date.bottom(),
+            "the time pair sits under the date pair"
+        );
+        assert_eq!(date.left(), time.left(), "start fields share a column");
+        assert_eq!(end_date.left(), end.left(), "end fields share a column");
         assert_eq!(
             categories.bottom(),
             link.bottom(),
@@ -609,23 +632,22 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
         let date = window.find("calendar-editor-date").bounds();
-        let time = window.find("calendar-editor-time").bounds();
+        let end_date = window.find("calendar-editor-end-date").bounds();
         let categories = window.find("calendar-editor-categories").bounds();
         let link = window.find("calendar-editor-link").bounds();
         assert!(
-            time.top() > date.bottom(),
-            "the time field wraps below the date"
+            end_date.top() > date.bottom(),
+            "the end date wraps below the date"
         );
         assert!(
             link.top() > categories.bottom(),
             "the link field wraps below the categories"
         );
-        assert_eq!(date.left(), time.left(), "stacked fields share a column");
-        // Start and End share the second cell, so the pair spans the Date column.
-        let end = window.find("calendar-editor-end").bounds();
-        assert_eq!(time.top(), end.top(), "start and end share a row");
-        assert!(time.right() < end.left(), "end follows the start");
-        assert_eq!(date.right(), end.right(), "the pair spans the date's width");
+        assert_eq!(
+            date.left(),
+            end_date.left(),
+            "stacked fields share a column"
+        );
         shell.update(cx, |shell, cx| shell.set_sidebar_width(SIDEBAR_WIDTH, cx));
         window.render_frame(cx);
         window.input("New event", cx);
@@ -2509,4 +2531,342 @@ fn a_reference_to_a_deleted_event_says_so_and_an_empty_calendar_has_nothing_to_p
         });
     })
     .expect("nothing to reference");
+}
+
+/// The `.ics` text of the one event named `summary` in the vault's calendar folder.
+fn saved_event(root: &Path, summary: &str) -> String {
+    fs::read_dir(root.join("calendar"))
+        .expect("calendar folder")
+        .filter_map(Result::ok)
+        .map(|entry| fs::read_to_string(entry.path()).unwrap_or_default())
+        .find(|text| text.contains(&format!("SUMMARY:{summary}")))
+        .expect("the saved event")
+}
+
+#[gpui_kit::test]
+fn the_form_makes_a_multi_day_event_reopens_it_and_returns_it_to_one_day(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let tomorrow = today.tomorrow().expect("tomorrow");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.input("Trip", cx);
+        assert!(
+            window.try_find("calendar-editor-end-date").is_some(),
+            "the form has an End date"
+        );
+        // No end date reads as one day, and offers no "No date" row to clear.
+        window.click("calendar-editor-end-date-pick", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("date-clear").is_none());
+        window.click("date-tomorrow", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .map(|form| form.end_date),
+            Some(Some(tomorrow))
+        );
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("save a span");
+    cx.run_until_parked();
+
+    let text = saved_event(temp.path(), "Trip");
+    let exclusive = tomorrow.tomorrow().expect("day").strftime("%Y%m%d");
+    assert!(
+        text.contains(&format!("DTEND;VALUE=DATE:{exclusive}")),
+        "{text}"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Both covered days show it, the second as a continuation.
+        // (The start day is in the grid and in the Day panel, which follows today.)
+        assert_eq!(window.find_all_by_label("Trip").len(), 2);
+        assert_eq!(window.find_all_by_label("Trip, continued").len(), 1);
+
+        // It reopens with the same End date; "No date" returns it to one day.
+        window.click(format!("calendar-event-{today}-0"), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .map(|form| form.end_date),
+            Some(Some(tomorrow))
+        );
+        window.click("calendar-editor-end-date-pick", cx);
+        window.render_frame(cx);
+        window.click("date-clear", cx);
+        window.render_frame(cx);
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("shorten the span");
+    cx.run_until_parked();
+    let text = saved_event(temp.path(), "Trip");
+    assert!(!text.contains("DTEND"), "{text}");
+}
+
+#[gpui_kit::test]
+fn the_end_date_follows_the_start_and_never_precedes_it(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let tomorrow = today.tomorrow().expect("tomorrow");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.click("calendar-editor-end-date-pick", cx);
+        window.render_frame(cx);
+        window.click("date-tomorrow", cx);
+        window.render_frame(cx);
+
+        // Moving the start a day moves the end with it: the length stays.
+        window.click("calendar-editor-date-pick", cx);
+        window.render_frame(cx);
+        window.click("date-tomorrow", cx);
+        window.render_frame(cx);
+        let form = shell.read(cx);
+        let form = form.calendar_editor.as_ref().expect("form");
+        assert_eq!(form.date, tomorrow);
+        assert_eq!(form.end_date, Some(tomorrow.tomorrow().expect("day")));
+
+        // An end before the start is refused in the picker, which stays open.
+        window.click("calendar-editor-end-date-pick", cx);
+        window.render_frame(cx);
+        window.click("date-today", cx);
+        window.render_frame(cx);
+        let shell_ref = shell.read(cx);
+        assert!(
+            shell_ref.date_picker.is_some(),
+            "a refused date keeps the picker"
+        );
+        assert_eq!(
+            shell_ref
+                .date_picker
+                .as_ref()
+                .and_then(|picker| picker.message.as_deref()),
+            Some("The end date is before the start date.")
+        );
+        assert_eq!(
+            shell_ref.calendar_editor.as_ref().map(|form| form.end_date),
+            Some(Some(tomorrow.tomorrow().expect("day"))),
+            "the refused date changed nothing"
+        );
+    })
+    .expect("end follows start");
+}
+
+#[gpui_kit::test]
+fn a_timed_span_asks_for_an_end_time_and_saves_with_one(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.input("Camp", cx);
+        shell.update(cx, |shell, cx| {
+            let form = shell.calendar_editor.as_ref().expect("form");
+            form.time
+                .update(cx, |input, cx| input.set_value("09:00", window, cx));
+        });
+        window.click("calendar-editor-end-date-pick", cx);
+        window.render_frame(cx);
+        window.click("date-tomorrow", cx);
+        window.render_frame(cx);
+        window.click("calendar-editor-save", cx);
+        window.render_frame(cx);
+        let message = window
+            .find("calendar-editor-message")
+            .label()
+            .map(str::to_owned);
+        assert_eq!(
+            message.as_deref(),
+            Some("A timed event that ends on another day needs an end time."),
+            "the form stays open with one sentence"
+        );
+        shell.update(cx, |shell, cx| {
+            let form = shell.calendar_editor.as_ref().expect("form");
+            form.end
+                .update(cx, |input, cx| input.set_value("08:00", window, cx));
+        });
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("timed span");
+    cx.run_until_parked();
+    let text = saved_event(temp.path(), "Camp");
+    let end = today.tomorrow().expect("day").strftime("%Y%m%d");
+    assert!(text.contains(&format!("DTEND:{end}T080000")), "{text}");
+}
+
+#[gpui_kit::test]
+fn the_title_and_g_open_a_date_jump(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let tomorrow = today.tomorrow().expect("tomorrow");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("calendar-title", cx);
+        window.render_frame(cx);
+        assert!(
+            shell.read(cx).date_picker.is_some(),
+            "the title opens the jump"
+        );
+        // A day always exists here, so there is nothing to clear.
+        assert!(window.try_find("date-clear").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_none());
+        assert!(
+            window.try_find("calendar-title").is_some(),
+            "Escape closes the picker, not the calendar"
+        );
+
+        window.press("g", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_some(), "G opens the jump");
+        window.click("date-tomorrow", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_none());
+        assert_eq!(
+            shell.read(cx).calendar_tab().map(|view| view.anchor),
+            Some(tomorrow),
+            "the chosen day is selected"
+        );
+    })
+    .expect("jump to a date");
+}
+
+#[gpui_kit::test]
+fn a_double_click_on_a_day_opens_an_unsaved_event_there(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    let other = today.checked_add(jiff::Span::new().days(1)).expect("day");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("calendar-day-{other}"), cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("calendar-editor").is_none(),
+            "one click only selects"
+        );
+        window.double_click(format!("calendar-day-{other}"), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .map(|form| (form.date, form.source.is_none())),
+            Some((other, true)),
+            "a new, unsaved event on the double-clicked day"
+        );
+        // Nothing is written until Save, and Cancel leaves no file.
+        window.click("calendar-editor-cancel", cx);
+        window.render_frame(cx);
+    })
+    .expect("double-click a day");
+    assert!(!temp.path().join("calendar").exists());
+}
+
+#[gpui_kit::test]
+fn an_empty_day_offers_its_next_action(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-day-empty").is_some());
+        window.click("calendar-day-new", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).calendar_editor.is_some());
+    })
+    .expect("empty day action");
+}
+
+#[gpui_kit::test]
+fn a_tall_window_lists_more_events_per_day_than_a_short_one(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let stamp = today.strftime("%Y%m%d");
+    let events: String = (0..8)
+        .map(|n| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:e{n}\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:{stamp}T{:02}0000\r\nSUMMARY:Item {n}\r\nEND:VEVENT\r\n",
+                8 + n
+            )
+        })
+        .collect();
+    write(
+        &temp.path().join("calendar/many.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\n{events}END:VCALENDAR\r\n"
+        ),
+    );
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    let shown = |window: &mut Window, cx: &mut App| {
+        window.render_frame(cx);
+        (0..8)
+            .filter(|n| {
+                window
+                    .try_find(format!("calendar-event-{today}-{n}"))
+                    .is_some()
+            })
+            .count()
+    };
+    cx.update_window(handle, |_, window, cx| {
+        // Calendar rows are drawn only while they fit; fewer lines fold into `+n more`.
+        window.resize(size(px(1400.), px(1000.)));
+        window.bounds_changed(cx);
+        let tall = shown(window, cx);
+        window.resize(size(px(1400.), px(560.)));
+        window.bounds_changed(cx);
+        let short = shown(window, cx);
+        assert!(
+            short < tall,
+            "{short} lines in a short window, {tall} in a tall one"
+        );
+        assert!(short >= 3, "a short window still lists three events");
+        assert!(window.try_find(format!("calendar-more-{today}")).is_some());
+    })
+    .expect("fit the cell to the window");
 }

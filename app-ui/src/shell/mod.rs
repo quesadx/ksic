@@ -720,12 +720,16 @@ struct CalendarEditor {
     /// Chosen in the shared date picker, so it is always a valid day.
     date: jiff::civil::Date,
     time: Entity<InputState>,
-    /// Same-day or overnight end time. Empty keeps an end the form could not show
-    /// (multi-day or a duration) and clears one it did show (`loaded_end`).
+    /// End time, on the last day when `end_date` is set. Empty keeps an end the form
+    /// could not show (a duration) and clears one it did show (`loaded_end`).
     end: Entity<InputState>,
     /// The end the form showed on load. Left as is, the stored end keeps its length
     /// from the start, so moving the start never turns the event inside out.
     loaded_end: Option<jiff::civil::Time>,
+    /// The last day of a multi-day event, chosen in the date picker; `None` is one day.
+    end_date: Option<jiff::civil::Date>,
+    /// The last day the form showed on load: left as is, the stored span is kept.
+    loaded_end_date: Option<jiff::civil::Date>,
     categories: Entity<InputState>,
     /// One line; empty clears `LOCATION`.
     location: Entity<InputState>,

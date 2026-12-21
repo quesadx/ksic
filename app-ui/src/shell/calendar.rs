@@ -105,6 +105,20 @@ impl Shell {
         }
     }
 
+    /// A click on a day: select it; a double-click also starts an event there.
+    fn pick_day(
+        &mut self,
+        date: jiff::civil::Date,
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_calendar_day(date, cx);
+        if clicks >= 2 {
+            self.new_calendar_event(window, cx);
+        }
+    }
+
     pub(super) fn move_calendar_day(&mut self, days: i64, cx: &mut Context<Self>) {
         if let Some(view) = self.calendar_view_mut() {
             view.anchor = view
@@ -163,6 +177,7 @@ impl Shell {
             "pageup" => self.step_calendar(false, cx),
             "pagedown" => self.step_calendar(true, cx),
             "t" => self.calendar_today(cx),
+            "g" => self.open_calendar_jump(window, cx),
             "m" => self.set_calendar_span(CalendarSpan::Month, cx),
             "w" => self.set_calendar_span(CalendarSpan::Week, cx),
             "r" => self.load_calendar(window, cx),
@@ -560,6 +575,7 @@ impl Shell {
             date: anchor,
             time: None,
             end: None,
+            end_date: None,
             link,
             categories: Vec::new(),
             location: None,
@@ -658,21 +674,32 @@ impl Shell {
             EventTime::DateTime { local, .. } => (local.date(), Some(local.time())),
         };
         let link_select = self.link_select(event.link.as_deref(), window, cx);
+        // A timed end shows as written. One on the next day at or before the start is
+        // the form's overnight end, so it names no End date; an all-day span's last day
+        // is the day before its exclusive DTEND. A duration end shows in neither field
+        // and is kept as it is until one of them is touched.
+        let shown_end = event.end.as_ref().map(|end| end.to_viewer(&viewer));
+        let (end, end_date) = match (&shown_end, time) {
+            (Some(EventEnd::DateTime { local, .. }), Some(start)) => {
+                let overnight = date.tomorrow().ok() == Some(local.date()) && local.time() <= start;
+                (
+                    Some(local.time()),
+                    (local.date() > date && !overnight).then_some(local.date()),
+                )
+            }
+            (_, None) => {
+                let last =
+                    calendar_view::last_day(&event.start.to_viewer(&viewer), shown_end.as_ref());
+                (None, Some(last).filter(|last| *last > date))
+            }
+            _ => (None, None),
+        };
         let fields = EventFields {
             summary: event.summary.clone(),
             date,
             time,
-            // Only a same-day or overnight timed end fits the form's one End field.
-            end: match (event.end.as_ref().map(|end| end.to_viewer(&viewer)), time) {
-                (Some(EventEnd::DateTime { local, .. }), Some(start))
-                    if local.date() == date
-                        || (date.tomorrow().ok() == Some(local.date())
-                            && local.time() <= start) =>
-                {
-                    Some(local.time())
-                }
-                _ => None,
-            },
+            end,
+            end_date,
             link: event.link.clone(),
             categories: event.categories.clone(),
             location: event.location.clone(),
@@ -829,7 +856,11 @@ impl Shell {
         };
         // An untouched end is left to the store, which keeps the event's length: a
         // zero-length or 24-hour event saves, and a start moved past it keeps its hour.
-        let untouched = time.is_some() && typed_end.is_some() && typed_end == editor.loaded_end;
+        let end_date_untouched = editor.end_date == editor.loaded_end_date;
+        let untouched = time.is_some()
+            && typed_end.is_some()
+            && typed_end == editor.loaded_end
+            && end_date_untouched;
         let end = match typed_end.filter(|_| !untouched) {
             None => None,
             Some(end) => {
@@ -861,6 +892,9 @@ impl Shell {
             date,
             time,
             end,
+            // An untouched span is kept (and shifted with the start); a changed one,
+            // including cleared back to a single day, is written as shown.
+            end_date: (!end_date_untouched).then_some(editor.end_date.unwrap_or(date)),
             link,
             categories,
             location: text(&editor.location.read(cx).value()),
@@ -1090,6 +1124,83 @@ impl Shell {
         self.open_date_picker(picker, window, cx);
     }
 
+    /// Open the shared date picker for the form's end date: "No date" makes it one day.
+    pub(super) fn open_event_end_date_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((start, end)) = self
+            .calendar_editor
+            .as_ref()
+            .map(|editor| (editor.date, editor.end_date))
+        else {
+            return;
+        };
+        let picker = DatePicker::new(
+            DateTarget::EventEndDate,
+            "End date",
+            end,
+            jiff::ZonedDateTime::now().date(),
+        );
+        // The month grid opens on the start, not on a today that may be far from it.
+        self.open_date_picker(picker.anchored_at(start), window, cx);
+    }
+
+    /// A day chosen for the end: the same day or "No date" is a one-day event; one
+    /// before the start is refused in the picker, which stays open.
+    pub(super) fn apply_event_end_date(
+        &mut self,
+        date: Option<jiff::civil::Date>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.calendar_editor.as_mut() else {
+            return;
+        };
+        if date.is_some_and(|last| last < editor.date) {
+            if let Some(picker) = self.date_picker.as_mut() {
+                picker.message = Some("The end date is before the start date.".to_owned());
+            }
+            cx.notify();
+            return;
+        }
+        editor.end_date = date.filter(|last| *last > editor.date);
+        editor.message = None;
+        self.close_date_picker(window, cx);
+    }
+
+    /// Open the picker on the Calendar's selected day to jump anywhere in one step.
+    pub(super) fn open_calendar_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(anchor) = self.calendar_view().map(|view| view.anchor) else {
+            return;
+        };
+        if self.calendar_editor.is_some() || self.date_picker.is_some() {
+            return;
+        }
+        let mut picker = DatePicker::new(
+            DateTarget::CalendarJump,
+            "Go to date",
+            Some(anchor),
+            jiff::ZonedDateTime::now().date(),
+        );
+        picker.clearable = false;
+        self.open_date_picker(picker, window, cx);
+    }
+
+    /// The jump's chosen day becomes the selected day, so the grid follows it.
+    pub(super) fn apply_calendar_jump(
+        &mut self,
+        date: Option<jiff::civil::Date>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(date) = date {
+            self.select_calendar_day(date, cx);
+        }
+        self.close_date_picker(window, cx);
+    }
+
     /// A day chosen in the picker goes into the open form; the draft keeps its other fields.
     pub(super) fn apply_event_date(
         &mut self,
@@ -1098,6 +1209,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let (Some(date), Some(editor)) = (date, self.calendar_editor.as_mut()) {
+            // Moving the start moves the end with it, so the length stays what the form
+            // showed instead of the span quietly changing or turning inside out.
+            if let Some(last) = editor.end_date {
+                editor.end_date = last
+                    .checked_add(jiff::Span::new().days(i64::from((date - editor.date).get_days())))
+                    .ok();
+            }
             editor.date = date;
             editor.message = None;
         }
@@ -1171,40 +1289,110 @@ impl Shell {
 
         // The one shared date input (D-0047): the field shows the day and opens the picker.
         let today = jiff::ZonedDateTime::now().date();
-        let date_text = date_picker::picker_date(editor.date, today);
-        let date_button = Button::new("calendar-editor-date-pick")
-            .outline()
-            .w_full()
-            // Left-aligned like the Time input beside it; the calendar mark says
-            // the field opens a picker, as the Link select's caret does.
-            .child(
-                div()
+        let picker_button =
+            |id: &'static str,
+             text: String,
+             quiet: bool,
+             aria: String,
+             open: fn(&mut Shell, &mut Window, &mut Context<Shell>)| {
+                Button::new(id)
+                    .outline()
                     .w_full()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
+                    // Left-aligned like the Time input beside it; the calendar mark says
+                    // the field opens a picker, as the Link select's caret does.
                     .child(
                         div()
+                            .w_full()
                             .min_w_0()
-                            .truncate()
-                            .text_left()
-                            .child(date_text.clone()),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_left()
+                                    .when(quiet, |label| label.text_color(muted))
+                                    .child(text),
+                            )
+                            .child(
+                                div()
+                                    .id(format!("{}-icon", id.trim_end_matches("-pick")))
+                                    .test_support()
+                                    .child(
+                                        Icon::default()
+                                            .path("icons/calendar.svg")
+                                            .size(rems(scale::ICON))
+                                            .text_color(muted),
+                                    ),
+                            ),
                     )
-                    .child(
-                        div().id("calendar-editor-date-icon").test_support().child(
-                            Icon::default()
-                                .path("icons/calendar.svg")
-                                .size(rems(scale::ICON))
-                                .text_color(muted),
-                        ),
-                    ),
-            )
-            .accessibility_label(format!("Event date, {date_text} (required)"))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_event_date_picker(window, cx);
-            }));
+                    .accessibility_label(aria)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        open(this, window, cx);
+                    }))
+                    .into_any_element()
+            };
+        let date_text = date_picker::picker_date(editor.date, today);
+        let date_button = picker_button(
+            "calendar-editor-date-pick",
+            date_text.clone(),
+            false,
+            format!("Event date, {date_text} (required)"),
+            Shell::open_event_date_picker,
+        );
+        // No end date is a one-day event; the picker's "No date" returns to it.
+        let end_date_text = editor.end_date.map_or_else(
+            || "Same day".to_owned(),
+            |last| date_picker::picker_date(last, today),
+        );
+        let end_date_button = picker_button(
+            "calendar-editor-end-date-pick",
+            end_date_text.clone(),
+            editor.end_date.is_none(),
+            format!("Event end date, {end_date_text}"),
+            Shell::open_event_end_date_picker,
+        );
+        let cell = |child: AnyElement| div().flex_1().min_w(field_min).child(child);
+        let date_end_row = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(cell(field(
+                "Date",
+                true,
+                "calendar-editor-date",
+                date_button,
+            )))
+            .child(cell(field(
+                "End date",
+                false,
+                "calendar-editor-end-date",
+                end_date_button,
+            )));
+        let time_end_row = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(cell(field(
+                "Time",
+                false,
+                "calendar-editor-time",
+                Input::new(&editor.time)
+                    .aria_label("Event time")
+                    .text_sm()
+                    .into_any_element(),
+            )))
+            .child(cell(field(
+                "End time",
+                false,
+                "calendar-editor-end",
+                Input::new(&editor.end)
+                    .aria_label("Event end time")
+                    .text_sm()
+                    .into_any_element(),
+            )));
 
         // A series deletes every occurrence, so it says so and asks first, as its row does.
         let series = editor.recurring;
@@ -1318,62 +1506,8 @@ impl Shell {
                                                         .text_sm()
                                                         .into_any_element(),
                                                 ))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .flex_wrap()
-                                                        .gap_2()
-                                                        .child(
-                                                            div().flex_1().min_w(field_min).child(
-                                                                field(
-                                                                    "Date",
-                                                                    true,
-                                                                    "calendar-editor-date",
-                                                                    date_button.into_any_element(),
-                                                                ),
-                                                            ),
-                                                        )
-                                                        .child(
-                                                            // Start and End share one cell so the pair is as wide as Date.
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w(field_min)
-                                                                .flex()
-                                                                .gap_2()
-                                                                .child(
-                                                                    div().flex_1().min_w_0().child(
-                                                                        field(
-                                                                            "Time",
-                                                                            false,
-                                                                            "calendar-editor-time",
-                                                                            Input::new(
-                                                                                &editor.time,
-                                                                            )
-                                                                            .aria_label(
-                                                                                "Event time",
-                                                                            )
-                                                                            .text_sm()
-                                                                            .into_any_element(),
-                                                                        ),
-                                                                    ),
-                                                                )
-                                                                .child(
-                                                                    div().flex_1().min_w_0().child(
-                                                                        field(
-                                                                            "End",
-                                                                            false,
-                                                                            "calendar-editor-end",
-                                                                            Input::new(&editor.end)
-                                                                                .aria_label(
-                                                                                    "Event end",
-                                                                                )
-                                                                                .text_sm()
-                                                                                .into_any_element(),
-                                                                        ),
-                                                                    ),
-                                                                ),
-                                                        ),
-                                                )
+                                                .child(date_end_row)
+                                                .child(time_end_row)
                                                 .child(
                                                     div()
                                                         .flex()
@@ -1516,7 +1650,6 @@ impl Shell {
         let danger = theme.danger_foreground;
         let border = theme.border;
         let background = theme.background;
-        let foreground = theme.foreground;
 
         let Some(view) = self.calendar_view() else {
             return div().into_any_element();
@@ -1525,6 +1658,10 @@ impl Shell {
         let categories = match &self.calendar_data {
             CalendarLoad::Loaded(data) => data.categories(),
             _ => &[],
+        };
+        let unit = match view.span {
+            CalendarSpan::Month => "month",
+            CalendarSpan::Week => "week",
         };
         let title = match view.span {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
@@ -1571,22 +1708,24 @@ impl Shell {
                                     .small()
                                     .icon(Icon::new(IconName::ChevronLeft))
                                     .accessibility_label("Previous")
+                                    .tooltip(format!("Previous {unit} (PageUp)"))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.step_calendar(false, cx);
                                     })),
                             )
                             .child(
-                                div()
-                                    .id("calendar-title")
-                                    .test_support()
-                                    .aria_label(title.clone())
+                                // The period is the surface's title and the way to jump: it opens the date
+                                // picker on the selected day.
+                                Button::new("calendar-title")
+                                    .ghost()
+                                    .small()
                                     .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    // The period is the surface's title; colour,
-                                    // not size, keeps it ahead of the controls.
-                                    .text_color(foreground)
-                                    .child(title),
+                                    .label(title.clone())
+                                    .accessibility_label(title.clone())
+                                    .tooltip("Go to date (G)")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.open_calendar_jump(window, cx);
+                                    })),
                             )
                             .child(
                                 Button::new("calendar-next")
@@ -1594,6 +1733,7 @@ impl Shell {
                                     .small()
                                     .icon(Icon::new(IconName::ChevronRight))
                                     .accessibility_label("Next")
+                                    .tooltip(format!("Next {unit} (PageDown)"))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.step_calendar(true, cx);
                                     })),
@@ -1644,6 +1784,7 @@ impl Shell {
                                             .icon(Icon::new(IconName::Plus))
                                             .label("New event")
                                             .accessibility_label("New event")
+                                            .tooltip("New event (N)")
                                             .on_click(cx.listener(
                                                 |this, _: &ClickEvent, window, cx| {
                                                     this.new_calendar_event(window, cx);
@@ -1726,13 +1867,19 @@ impl Shell {
                 )
             });
 
+        // The grid and the Day panel are one surface: the panel is a right column, or a
+        // strip under the grid when the area is too narrow for both.
+        let measure = self.main_measure(window);
+        let beside = measure >= scale::DAY_PANEL_BESIDE_MIN;
+        let lines = month_cell_lines(window, beside);
+
         let body = match &self.calendar_data {
             // The grid keeps its place while events load, so the tab never flashes a
             // blank pane; the Day panel carries the `Loading calendar…` line.
             CalendarLoad::Loading => {
                 let none = CalendarData::default();
                 match view.span {
-                    CalendarSpan::Month => self.calendar_month(&none, view, today, cx),
+                    CalendarSpan::Month => self.calendar_month(&none, view, today, lines, cx),
                     CalendarSpan::Week => self.calendar_week(&none, view, today, cx),
                 }
             }
@@ -1744,15 +1891,11 @@ impl Shell {
             // An empty calendar still draws the grid: due tasks and today live there, and
             // a blank first visit reads as broken. The Day panel says the day is quiet.
             CalendarLoad::Loaded(data) => match view.span {
-                CalendarSpan::Month => self.calendar_month(data, view, today, cx),
+                CalendarSpan::Month => self.calendar_month(data, view, today, lines, cx),
                 CalendarSpan::Week => self.calendar_week(data, view, today, cx),
             },
         };
 
-        // The grid and the Day panel are one surface: the panel is a right column, or a
-        // strip under the grid when the area is too narrow for both.
-        let measure = self.main_measure(window);
-        let beside = measure >= scale::DAY_PANEL_BESIDE_MIN;
         let panel =
             self.calendar_day_panel(if beside { scale::DAY_PANEL } else { measure }, beside, cx);
 
@@ -1830,15 +1973,45 @@ impl Shell {
                 if event_count == 0 {
                     // A missing `calendar/` folder is not the user's concern; a quiet
                     // day reads the same whether or not the folder exists yet.
+                    // Label, hint and the one next action (DESIGN's state table).
                     body.push(
                         div()
                             .id("calendar-day-empty")
                             .test_support()
                             .aria_label("Nothing on this day")
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap_2()
                             .p_3()
-                            .text_sm()
-                            .text_color(foreground)
-                            .child("Nothing on this day")
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(foreground)
+                                            .child("Nothing on this day"),
+                                    )
+                                    .child(
+                                        div().text_xs().text_color(muted).child(
+                                            "Press N or double-click a day to add an event.",
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                Button::new("calendar-day-new")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(IconName::Plus))
+                                    .label("New event")
+                                    .accessibility_label("New event")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.new_calendar_event(window, cx);
+                                    })),
+                            )
                             .into_any_element(),
                     );
                 }
@@ -1928,7 +2101,7 @@ impl Shell {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let text = item.day_text_on(day);
+        let text = item.text_on(day);
         // Only the start day carries the time; an all-day event has no marker.
         let marker = if day == item.start {
             item.time.as_deref().unwrap_or_default().to_owned()
@@ -1940,12 +2113,17 @@ impl Shell {
             .filter(|_| !marker.is_empty())
             .unwrap_or(&text)
             .to_owned();
-        let categories = item.categories.join(", ");
-        let context = match &item.location {
-            Some(location) if !categories.is_empty() => format!("{location} - {categories}"),
-            Some(location) => location.clone(),
-            None => categories,
-        };
+        // The repeat marker is a word here, not a glyph: it leads the metadata line.
+        let context = [
+            item.recurring.then(|| "Repeats".to_owned()),
+            item.location.clone(),
+            Some(item.categories.join(", ")),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" - ");
         let meta = item_row::item_row_meta(&context, "");
         let name = item.name.clone();
         let uid = item.uid.clone();
@@ -2014,18 +2192,20 @@ impl Shell {
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
+        lines: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let mut weekday_header = Vec::with_capacity(7);
         for label in calendar_view::WEEKDAYS {
+            // Left-aligned over the left-aligned day numbers, like the Week view's heads.
             weekday_header.push(
                 div()
                     .flex_1()
+                    .px_2()
                     .text_xs()
                     .text_color(muted)
-                    .text_center()
                     .child(label),
             );
         }
@@ -2034,7 +2214,7 @@ impl Shell {
         for week in days.chunks(7) {
             let mut cells = Vec::with_capacity(7);
             for date in week {
-                cells.push(self.calendar_day(*date, data, view, today, cx));
+                cells.push(self.calendar_day(*date, data, view, today, lines, cx));
             }
             weeks.push(div().flex_1().min_h_0().flex().children(cells));
         }
@@ -2063,6 +2243,7 @@ impl Shell {
         let active = theme.list_active;
         let hover = theme.list_hover;
         let accent = crate::theme::accent(theme);
+        let on_accent = theme.primary_foreground;
         let days = calendar_view::week_days(view.anchor);
         let category = view.category.as_deref();
         let mut columns = Vec::with_capacity(7);
@@ -2080,6 +2261,8 @@ impl Shell {
                     format!("calendar-event-{date}-{index}-{item_index}"),
                     item,
                     date,
+                    true,
+                    false,
                     cx,
                 ));
             }
@@ -2106,8 +2289,8 @@ impl Shell {
                     .when(!selected, move |column| {
                         column.hover(move |column| column.bg(hover))
                     })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.select_calendar_day(date, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        this.pick_day(date, event.click_count(), window, cx);
                     }))
                     .context_menu({
                         let shell = cx.entity().downgrade();
@@ -2135,9 +2318,13 @@ impl Shell {
                                     .child(calendar_view::WEEKDAYS[index]),
                             )
                             .child(
+                                // Today is a filled accent square, as in the month grid.
                                 div()
+                                    .px_1()
                                     .text_sm()
-                                    .when(is_today, move |label| label.text_color(accent))
+                                    .when(is_today, move |label| {
+                                        label.bg(accent).text_color(on_accent)
+                                    })
                                     .child(date.day().to_string()),
                             ),
                     )
@@ -2172,6 +2359,7 @@ impl Shell {
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
+        lines: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -2180,6 +2368,7 @@ impl Shell {
         let active = theme.list_active;
         let hover = theme.list_hover;
         let accent = crate::theme::accent(theme);
+        let on_accent = theme.primary_foreground;
         let foreground = theme.foreground;
         let selected = date == view.anchor;
         let is_today = date == today;
@@ -2189,12 +2378,18 @@ impl Shell {
             .events_on(date)
             .filter(|item| item.has_category(category))
             .collect();
-        // A cell lists up to three events and counts the rest as `+n`; the Day panel
-        // holds the full list.
-        // shortcut: a short cell clips lines (overflow is hidden), upgrade to a cell
-        // height based line count if the smallest window needs it.
+        // A cell lists as many events as its height holds and counts the rest as
+        // `+n more`; the Day panel holds the full list.
+        // shortcut: the line count is estimated from the window height, not measured, so
+        // a very tall band or a wrapped line may clip (overflow is hidden); upgrade to
+        // measured cell heights if that shows.
         let total = events.len();
-        let shown = total.min(MONTH_CELL_ITEMS);
+        // Everything that fits; otherwise one line less, which `+n more` takes.
+        let shown = if total <= lines {
+            total
+        } else {
+            lines.saturating_sub(1)
+        };
         // The Monday-first grid: only the columns after the first draw a hairline.
         let left_border = date.weekday().to_monday_zero_offset() != 0;
 
@@ -2204,13 +2399,17 @@ impl Shell {
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .justify_end()
+                .justify_start()
                 .gap_1()
                 .child(
+                    // Today is a filled accent square: the one place the accent fills.
                     div()
+                        .px_1()
                         .text_xs()
                         .when(!in_month, |number| number.text_color(muted))
-                        .when(is_today, move |number| number.text_color(accent))
+                        .when(is_today, move |number| {
+                            number.bg(accent).text_color(on_accent)
+                        })
                         .child(date.day().to_string()),
                 )
                 .into_any_element(),
@@ -2220,6 +2419,8 @@ impl Shell {
                 format!("calendar-event-{date}-{index}"),
                 item,
                 date,
+                false,
+                !in_month,
                 cx,
             ));
         }
@@ -2236,7 +2437,8 @@ impl Shell {
                     .truncate()
                     .text_xs()
                     .text_color(muted)
-                    .child(format!("+{extra}"))
+                    .px_1()
+                    .child(format!("+{extra} more"))
                     .into_any_element(),
             );
         }
@@ -2264,8 +2466,8 @@ impl Shell {
             .text_color(foreground)
             .when(selected, |day| day.bg(active))
             .when(!selected, move |day| day.hover(move |day| day.bg(hover)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.select_calendar_day(date, cx);
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.pick_day(date, event.click_count(), window, cx);
             }))
             .context_menu({
                 let shell = cx.entity().downgrade();
@@ -2383,6 +2585,8 @@ pub(super) fn new_calendar_editor(
         time,
         loaded_end: fields.end,
         end,
+        end_date: fields.end_date,
+        loaded_end_date: fields.end_date,
         categories,
         location,
         notes,
@@ -2652,22 +2856,47 @@ fn parse_categories(raw: &str) -> Vec<String> {
     categories
 }
 
-/// Items a month cell lists before it counts the rest as `+n`.
-const MONTH_CELL_ITEMS: usize = 3;
+/// A month cell never lists fewer lines than this (three events and `+n more`), nor more
+/// than the Day panel's glance is worth.
+const MONTH_CELL_MIN_LINES: usize = 4;
+const MONTH_CELL_MAX_LINES: usize = 9;
+
+/// How many event lines a month cell holds at this window height and zoom, so a tall
+/// window lists what a short one folds into `+n more`.
+fn month_cell_lines(window: &Window, beside: bool) -> usize {
+    let height = f32::from(window.viewport_size().height) / f32::from(window.rem_size());
+    // Under the grid the Day panel takes its strip, at most 40% of the pane.
+    let panel = if beside {
+        0.
+    } else {
+        scale::DAY_PANEL_STACKED_H.min(height * 0.4)
+    };
+    let cell = (height - scale::CALENDAR_CHROME - panel) / 6.;
+    // Each cell opens with its number row, then 12px lines at a 1.1 line height.
+    let fit = (cell - scale::ROW) / (scale::ICON_SM * 1.1);
+    (fit.max(0.) as usize).clamp(MONTH_CELL_MIN_LINES, MONTH_CELL_MAX_LINES)
+}
 
 pub(super) fn calendar_pill(
     id: String,
     item: &crate::calendar_view::CalendarItem,
     date: jiff::civil::Date,
+    // A week column names a span on every day; a month cell only where it starts and
+    // where a new week row begins, so a long span reads in each row without repeating.
+    name_every_day: bool,
+    // A day of another month in the month grid: its events are quieter.
+    dim: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let theme = cx.theme();
     let hover = theme.list_hover;
     let muted = theme.muted_foreground;
-    // Timed and all-day events share one colour: the accent marks state, and
-    // the leading time already says which kind of event this is. A continuation
-    // day is muted so the start day stays the anchor.
-    let color = if date == item.start {
+    // All-day and multi-day events sit on a wash of the accent; timed ones lead with
+    // their time. The accent marks only that, so state colours stay unambiguous.
+    let wash = item.is_band().then(|| crate::theme::accent_wash(theme));
+    let starts = date == item.start;
+    // The start day is the anchor; later days and other months' days are quieter.
+    let color = if starts && !dim {
         theme.foreground
     } else {
         theme.muted_foreground
@@ -2676,27 +2905,31 @@ pub(super) fn calendar_pill(
     let uid = item.uid.clone();
     let menu_name = item.name.clone();
     let menu_uid = item.uid.clone();
-    let text = item.text_on(date);
-    // The time is metadata and the summary is the title, as in the Day list;
-    // the grid keeps one line by truncating the summary, not the whole row.
-    let time = (date == item.start).then(|| item.time.clone()).flatten();
-    let summary = match &time {
-        Some(time) => {
-            let prefix = format!("{time} ");
-            text.strip_prefix(&prefix).unwrap_or(&text).to_owned()
-        }
-        None => text.clone(),
+    let label = item.label_on(date);
+    // The time is metadata and the summary is the title, as in the Day list; the grid
+    // keeps one line by truncating the summary, not the whole row.
+    let time = starts.then(|| item.time.clone()).flatten();
+    let named = starts || name_every_day || date.weekday() == jiff::civil::Weekday::Monday;
+    // The repeat icon trails the title so titles stay aligned. A no-break space keeps an
+    // unnamed band's line height.
+    let summary = if named {
+        item.summary.clone()
+    } else {
+        "\u{a0}".to_owned()
     };
+    let repeats = item.recurring && starts;
     div()
         .id(id)
         .test_support()
-        .aria_label(text.clone())
+        .aria_label(label)
         .flex_shrink_0()
         .text_xs()
         .text_color(color)
         .w_full()
+        .px_1()
         .truncate()
         .cursor_pointer()
+        .when_some(wash, |pill, wash| pill.bg(wash))
         .hover(move |pill| pill.bg(hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.edit_calendar_event(&name, uid.clone(), window, cx);
@@ -2726,7 +2959,17 @@ pub(super) fn calendar_pill(
                 .when_some(time, |row, time| {
                     row.child(div().flex_none().text_color(muted).child(time.to_string()))
                 })
-                .child(div().flex_1().min_w_0().truncate().child(summary)),
+                .child(div().min_w_0().truncate().child(summary))
+                .when(repeats, |row| {
+                    row.child(
+                        div().flex_none().child(
+                            Icon::default()
+                                .path("icons/repeat.svg")
+                                .size(rems(scale::ICON_SM))
+                                .text_color(muted),
+                        ),
+                    )
+                }),
         )
         .into_any_element()
 }
