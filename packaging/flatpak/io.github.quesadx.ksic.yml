@@ -1,3 +1,6 @@
+# Test bundle for GitHub releases: builds with network, so it needs no
+# cargo-sources.json and no Flathub repo. See io.github.quesadx.ksic.flathub.yml
+# for the offline submission manifest; bump both on a release.
 app-id: io.github.quesadx.ksic
 runtime: org.freedesktop.Platform
 runtime-version: "25.08"
@@ -21,10 +24,12 @@ modules:
     build-commands:
       - curl -fsSL https://sh.rustup.rs | CARGO_HOME=/run/build/ksic/cargo RUSTUP_HOME=/run/build/ksic/rustup sh -s -- -y --profile minimal --default-toolchain none
       - CARGO_HOME=/run/build/ksic/cargo RUSTUP_HOME=/run/build/ksic/rustup /run/build/ksic/cargo/bin/cargo build --release --locked --package app-ui
-      - install -Dm755 target/release/app-ui /app/bin/ksic
-      - sed -e 's/^Icon=.*/Icon=io.github.quesadx.ksic/' -e '$a StartupWMClass=ksic' resources/ksic.desktop > io.github.quesadx.ksic.desktop
-      - install -Dm644 io.github.quesadx.ksic.desktop /app/share/applications/io.github.quesadx.ksic.desktop
+      - install -Dm755 target/release/app-ui /app/bin/ksic.bin
+      - printf '#!/bin/sh\nexport MALLOC_ARENA_MAX=1\nexec ksic.bin "$@"\n' > /app/bin/ksic
+      - chmod 755 /app/bin/ksic
+      - install -Dm644 resources/ksic.desktop /app/share/applications/io.github.quesadx.ksic.desktop
       - install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg /app/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg
+      - install -Dm644 resources/io.github.quesadx.ksic.metainfo.xml /app/share/metainfo/io.github.quesadx.ksic.metainfo.xml
     sources:
       - type: dir
         path: ../..

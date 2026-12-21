@@ -1,0 +1,46 @@
+# Flathub submission manifest: goes to github.com/flathub/io.github.quesadx.ksic
+# as io.github.quesadx.ksic.yml, with a cargo-sources.json generated from
+# Cargo.lock (see packaging/README.md). Flathub builds without network, so the
+# bundle manifest next to this file (which fetches crates itself) is not used.
+app-id: io.github.quesadx.ksic
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ksic
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=ipc
+  - --share=network
+  # Vaults live anywhere and settings.json stores the path. The document portal
+  # would hand back /run/user/<uid>/doc/... paths, which must not be persisted.
+  - --filesystem=home
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: ksic
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/ksic/cargo
+    build-commands:
+      - cargo build --release --locked --offline --package app-ui
+      # One glibc malloc arena: per-thread arenas each kept a peak copy of
+      # background loads (D-0056).
+      - install -Dm755 target/release/app-ui /app/bin/ksic.bin
+      - printf '#!/bin/sh\nexport MALLOC_ARENA_MAX=1\nexec ksic.bin "$@"\n' > /app/bin/ksic
+      - chmod 755 /app/bin/ksic
+      - install -Dm644 resources/ksic.desktop /app/share/applications/io.github.quesadx.ksic.desktop
+      - install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg /app/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg
+      - install -Dm644 resources/io.github.quesadx.ksic.metainfo.xml /app/share/metainfo/io.github.quesadx.ksic.metainfo.xml
+    sources:
+      - type: archive
+        url: https://github.com/quesadx/ksic-notes/archive/refs/tags/v0.1.6-preview.tar.gz
+        sha256: 492871a01083343ede8ed8ea7827313b99e6cd82de6e8c27dff064e054e33300
+        x-checker-data:
+          type: git
+          tag-pattern: ^v(.+)$
+      - cargo-sources.json

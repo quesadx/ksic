@@ -13,17 +13,19 @@ share_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 # The data dir also holds ksic's search indexes; only `result` belongs to this script.
 data_dir="$share_dir/ksic"
 bin="$bin_dir/ksic"
-desktop="$share_dir/applications/ksic.desktop"
-icon="$share_dir/icons/hicolor/scalable/apps/ksic.svg"
+desktop="$share_dir/applications/io.github.quesadx.ksic.desktop"
+icon="$share_dir/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg"
 
 case "${1:-install}" in
 install | update)
     mkdir -p "$bin_dir" "$data_dir" "$(dirname "$desktop")" "$(dirname "$icon")"
     nix build .# --out-link "$data_dir/result"
     ln -sfn "$data_dir/result/bin/ksic" "$bin"
+    # The desktop entry and icon moved to the app id; drop the old names.
+    rm -f "$share_dir/applications/ksic.desktop" "$share_dir/icons/hicolor/scalable/apps/ksic.svg"
     # Launchers often lack ~/.local/bin on PATH, so the entry names the binary in full.
-    sed "s|^Exec=ksic|Exec=$bin|" "$data_dir/result/share/applications/ksic.desktop" >"$desktop"
-    ln -sfn "$data_dir/result/share/icons/hicolor/scalable/apps/ksic.svg" "$icon"
+    sed "s|^Exec=ksic|Exec=$bin|" "$data_dir/result/share/applications/io.github.quesadx.ksic.desktop" >"$desktop"
+    ln -sfn "$data_dir/result/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg" "$icon"
     echo "installed $bin; run 'ksic ~/notes' (update by running install again)"
     ;;
 uninstall)

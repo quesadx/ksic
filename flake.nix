@@ -93,8 +93,9 @@
 
             postInstall = ''
               mv $out/bin/app-ui $out/bin/ksic
-              install -Dm644 resources/ksic.desktop $out/share/applications/ksic.desktop
-              install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
+              install -Dm644 resources/ksic.desktop $out/share/applications/io.github.quesadx.ksic.desktop
+              install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg $out/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg
+              install -Dm644 resources/io.github.quesadx.ksic.metainfo.xml $out/share/metainfo/io.github.quesadx.ksic.metainfo.xml
 
               # One glibc malloc arena: per-thread arenas each kept a peak copy of
               # background loads (D-0056).

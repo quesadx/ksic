@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.quesadx.ksic</id>
+  <name>ksic</name>
+  <summary>Local-first Markdown notes, calendar, tasks and projects</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.quesadx">
+    <name>Matteo Quesada</name>
+  </developer>
+  <description>
+    <p>
+      ksic is a keyboard-driven workspace for a folder of Markdown notes. The calendar is
+      plain .ics files in the same vault and drawings are plain .svg, so the files stay
+      readable and editable by anything else. SQLite is only an index: delete it and the
+      vault is still complete.
+    </p>
+    <p>
+      No account, no telemetry, no web view. Native Rust on GPUI.
+    </p>
+    <ul>
+      <li>Notes with wikilinks, live math and fuzzy search</li>
+      <li>A calendar whose events can link to the note they belong to</li>
+      <li>Drawings saved as SVG</li>
+      <li>The Garden, one plant per note</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.quesadx.ksic.desktop</launchable>
+  <provides>
+    <binary>ksic</binary>
+  </provides>
+  <url type="homepage">https://github.com/quesadx/ksic-notes</url>
+  <url type="bugtracker">https://github.com/quesadx/ksic-notes/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image type="source">https://raw.githubusercontent.com/quesadx/ksic-notes/v0.1.6-preview/docs/screenshots/home.png</image>
+      <caption>A note, the sidebar and the right panel</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/quesadx/ksic-notes/v0.1.6-preview/docs/screenshots/calendar.png</image>
+      <caption>The month view, with multi-day events as bars</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/quesadx/ksic-notes/v0.1.6-preview/docs/screenshots/garden.png</image>
+      <caption>The Garden, one plant per note</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.1.6-preview" date="2026-12-20"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

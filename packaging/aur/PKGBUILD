@@ -1,0 +1,49 @@
+# Maintainer: Matteo Quesada <142123012+quesadx@users.noreply.github.com>
+pkgname=ksic
+pkgver=0.1.6
+pkgrel=1
+_tag="v${pkgver}-preview"
+pkgdesc='Local-first Markdown notes, calendar, tasks and projects'
+arch=('x86_64' 'aarch64')
+url='https://github.com/quesadx/ksic-notes'
+license=('MIT')
+# GPUI links xkbcommon and xcb, and dlopens Vulkan, EGL, fontconfig and ALSA.
+depends=(
+  'gcc-libs'
+  'glibc'
+  'libxcb'
+  'libxkbcommon'
+  'vulkan-icd-loader'
+  'libglvnd'
+  'fontconfig'
+  'freetype2'
+  'expat'
+  'alsa-lib'
+  'libx11'
+  'libxcursor'
+  'libxrandr'
+  'libxi'
+  'libxext'
+  'sqlite'
+  'zlib'
+)
+makedepends=('cargo' 'cmake' 'pkgconf' 'wayland')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
+sha256sums=('492871a01083343ede8ed8ea7827313b99e6cd82de6e8c27dff064e054e33300')
+
+build() {
+  cd "ksic-notes-${_tag#v}"
+  cargo build --release --locked --package app-ui
+}
+
+package() {
+  cd "ksic-notes-${_tag#v}"
+  install -Dm755 target/release/app-ui "$pkgdir/usr/bin/ksic"
+  install -Dm644 resources/ksic.desktop \
+    "$pkgdir/usr/share/applications/io.github.quesadx.ksic.desktop"
+  install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg"
+  install -Dm644 resources/io.github.quesadx.ksic.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.quesadx.ksic.metainfo.xml"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
