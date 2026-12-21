@@ -106,7 +106,7 @@
             '';
 
             meta = {
-              description = "Local-first Markdown notes, calendar, tasks and projects";
+              description = "Ultra lightweight Markdown notes, calendar and drawings";
               mainProgram = "ksic";
             };
           };

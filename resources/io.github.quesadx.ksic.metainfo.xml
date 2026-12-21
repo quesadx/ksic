@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.quesadx.ksic</id>
   <name>ksic</name>
-  <summary>Local-first Markdown notes, calendar, tasks and projects</summary>
+  <summary>Ultra lightweight Markdown notes, calendar and drawings</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <developer id="io.github.quesadx">

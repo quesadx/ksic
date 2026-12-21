@@ -98,7 +98,7 @@ rustPackages_1_100.rustPlatform.buildRustPackage (finalAttrs: {
   '';
 
   meta = {
-    description = "Local-first Markdown notes, calendar, tasks and projects";
+    description = "Ultra lightweight Markdown notes, calendar and drawings";
     homepage = "https://github.com/quesadx/ksic-notes";
     license = lib.licenses.mit;
     mainProgram = "ksic";

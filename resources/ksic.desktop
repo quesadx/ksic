@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=ksic
-Comment=Local-first Markdown notes, calendar, tasks and projects
+Comment=Ultra lightweight Markdown notes, calendar and drawings
 Exec=ksic
 Icon=io.github.quesadx.ksic
 Terminal=false
