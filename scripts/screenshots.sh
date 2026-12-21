@@ -127,9 +127,10 @@ scene_calendar() {
     OPEN=()
     scene calendar calendar day 0 <<EOF
 shot $stage/calendar.png
+key ctrl+minus
 $(cmd "new calendar event")
 type Thesis outline review
-key Tab Tab
+key Tab Tab Tab
 type 14:00
 key Tab
 type 15:30
