@@ -11,6 +11,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/quesadx/ksic-notes/releases/latest">
+    <img src="docs/download-flatpak.svg" alt="Download the ksic Flatpak" width="240">
+  </a>
+</p>
+
+<p align="center">
   <a href="#install">Install</a> ·
   <a href="#performance">Performance</a> ·
   <a href="#features">Features</a> ·
@@ -41,34 +47,34 @@
 
 ## Install
 
-Linux only.
+Linux only. The Flatpak works on any distro and needs no Nix.
 
-| You are on | Use |
-|---|---|
-| NixOS | `nix run github:quesadx/ksic-notes -- ~/notes` |
-| Other distro with Nix (AMD or Intel GPU) | `nix run github:quesadx/ksic-notes#gl -- ~/notes` |
-| Other distro with Nix (NVIDIA driver) | `nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic-notes` |
-| No Nix | [Flatpak](#flatpak) |
-
-Needs [Nix](https://nixos.org/download) with flakes. Answer `y` when Nix offers to trust
-the flake's Cachix cache, or ksic compiles from source (about 15 minutes). To install
-instead of trying it, run `nix profile add github:quesadx/ksic-notes#gl` (drop `#gl` on
-NixOS), then `ksic ~/notes`. The vault argument is optional: without it ksic asks on first
-start and remembers.
-
-Off NixOS, Nix cannot see your system GPU driver and ksic fails with
-`Failed to create surface`; `#gl` runs it on Nix's own Mesa. The proprietary NVIDIA driver
-needs [nixGL](https://github.com/nix-community/nixGL), as in the table.
-
-### Flatpak
-
-Download `ksic-preview-<version>-x86_64.flatpak` from the
-[latest release](https://github.com/quesadx/ksic-notes/releases), then:
+Grab `ksic-preview-<version>-x86_64.flatpak` from the
+[latest release](https://github.com/quesadx/ksic-notes/releases/latest), then:
 
 ```sh
 flatpak install --user ./ksic-preview-<version>-x86_64.flatpak
 flatpak run io.github.quesadx.ksic
 ```
+
+### With Nix
+
+Needs [Nix](https://nixos.org/download) with flakes. Pick the row for your system:
+
+| You are on | Use |
+|---|---|
+| NixOS | `nix run github:quesadx/ksic-notes -- ~/notes` |
+| Other distro (AMD or Intel GPU) | `nix run github:quesadx/ksic-notes#gl -- ~/notes` |
+| Other distro (NVIDIA driver) | `nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic-notes` |
+
+Answer `y` when Nix offers to trust the flake's Cachix cache, or ksic compiles from source
+(about 15 minutes). To install instead of trying it, run
+`nix profile add github:quesadx/ksic-notes#gl` (drop `#gl` on NixOS), then `ksic ~/notes`.
+The vault argument is optional: without it ksic asks on first start and remembers.
+
+Off NixOS, Nix cannot see your system GPU driver and ksic fails with
+`Failed to create surface`; `#gl` runs it on Nix's own Mesa. The proprietary NVIDIA driver
+needs [nixGL](https://github.com/nix-community/nixGL), as in the table.
 
 ### From a clone
 
