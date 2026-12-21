@@ -14,6 +14,10 @@
   <a href="https://github.com/quesadx/ksic-notes/releases/latest">
     <img src="docs/download-flatpak.svg" alt="Download the ksic Flatpak" width="240">
   </a>
+  &nbsp;
+  <a href="#with-nix">
+    <img src="docs/run-nix.svg" alt="Run ksic with Nix" width="240">
+  </a>
 </p>
 
 <p align="center">
@@ -67,8 +71,9 @@ Needs [Nix](https://nixos.org/download) with flakes. Pick the row for your syste
 | Other distro (AMD or Intel GPU) | `nix run github:quesadx/ksic-notes#gl -- ~/notes` |
 | Other distro (NVIDIA driver) | `nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic-notes` |
 
-Answer `y` when Nix offers to trust the flake's Cachix cache, or ksic compiles from source
-(about 15 minutes). To install instead of trying it, run
+Nix builds ksic from source, but the flake points at a `ksic` Cachix cache that serves a
+prebuilt binary. Answer `y` when Nix offers to trust it (or add `--accept-flake-config`);
+without the cache the first run compiles for about 15 minutes. To install instead of trying it, run
 `nix profile add github:quesadx/ksic-notes#gl` (drop `#gl` on NixOS), then `ksic ~/notes`.
 The vault argument is optional: without it ksic asks on first start and remembers.
 

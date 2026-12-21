@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="52" viewBox="0 0 240 52" role="img" aria-label="Run ksic with Nix">
+  <rect x="0.5" y="0.5" width="239" height="51" rx="4" fill="#24272e" stroke="#4a4f5c"/>
+  <path d="M17 16l10 10l-10 10M30 37h9" fill="none" stroke="#f4f5f8" stroke-width="2.5" stroke-linecap="square"/>
+  <text x="52" y="22" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#b8bcc8">Builds from source, Cachix cache</text>
+  <text x="52" y="40" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#ffffff">nix run ksic</text>
+</svg>
