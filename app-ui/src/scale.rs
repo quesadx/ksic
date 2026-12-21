@@ -85,6 +85,8 @@ pub(crate) const MENU_VIEW: f32 = 3.5;
 pub(crate) const MENU_SETTINGS: f32 = 5.5;
 pub(crate) const MENU_HELP: f32 = 3.5;
 pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS + MENU_HELP;
+/// The top bar's centred Go to note control: icon, label and insets, rounded up.
+pub(crate) const TOP_JUMP: f32 = 8.0;
 /// The Garden's Legend card: a 3.5rem picture, a gap and the longest meaning.
 pub(crate) const GARDEN_LEGEND: f32 = 16.0;
 /// The welcome guide's live stage height, stable across its four steps.
@@ -166,6 +168,7 @@ mod tests {
             MENU_VIEW,
             MENU_SETTINGS,
             MENU_HELP,
+            TOP_JUMP,
             WELCOME_STAGE,
             GARDEN_LEGEND,
         ] {

@@ -72,6 +72,35 @@ fn the_menu_bar_slides_out_from_behind_its_trigger(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_menu_strip_never_paints_over_the_jump_control(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("top-bar-jump").is_some(),
+            "a wide bar keeps the jump control beside the strip"
+        );
+        // Zoom shrinks the bar in rems, as a narrow window does.
+        shell.update(cx, |shell, cx| shell.set_zoom(2.0, window, cx));
+        window.render_frame(cx);
+        assert!(
+            window.try_find("top-bar-jump").is_none(),
+            "a strip that reaches the jump control hides it"
+        );
+        window.click("menu-bar-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("top-bar-jump").is_some(),
+            "folding the strip brings the jump control back"
+        );
+    })
+    .expect("render the narrow top bar");
+}
+
+#[gpui_kit::test]
 fn the_file_menu_settles_down_from_above(cx: &mut TestAppContext) {
     let (handle, _) = open_shell(None, cx);
     cx.run_until_parked();
@@ -1153,7 +1182,7 @@ fn a_stale_background_result_is_dropped(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_click_outside_the_top_bar_folds_the_menu_strip(cx: &mut TestAppContext) {
+fn the_menu_strip_folds_only_when_its_x_is_clicked(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     reveal_menu_bar(handle, cx);
@@ -1161,24 +1190,35 @@ fn a_click_outside_the_top_bar_folds_the_menu_strip(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click("note-editor", cx);
         window.render_frame(cx);
-        assert!(!shell.read(cx).menu_bar_open, "a bare strip folds");
-    })
-    .expect("fold a bare strip");
+        assert!(
+            shell.read(cx).menu_bar_open,
+            "a click outside keeps the strip"
+        );
 
-    reveal_menu_bar(handle, cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
         window.click("menu-file", cx);
         window.render_frame(cx);
         window.click("note-editor", cx);
         window.render_frame(cx);
-        let shell = shell.read(cx);
+        let state = shell.read(cx);
         assert!(
-            shell.open_menu.is_none() && !shell.menu_bar_open,
-            "menu and strip fold together"
+            state.open_menu.is_none() && state.menu_bar_open,
+            "a click outside closes the menu but not the strip"
         );
+
+        window.click("menu-file", cx);
+        window.render_frame(cx);
+        window.click("menu-file-reload", cx);
+        window.render_frame(cx);
+        assert!(
+            shell.read(cx).menu_bar_open,
+            "running a row keeps the strip"
+        );
+
+        window.click("menu-bar-toggle", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).menu_bar_open, "the X folds the strip");
     })
-    .expect("fold an open menu");
+    .expect("keep the strip until the X");
 }
 
 #[test]

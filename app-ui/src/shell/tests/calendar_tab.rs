@@ -1994,8 +1994,8 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
         window.click("menu-view-calendar", cx);
         window.render_frame(cx);
         assert!(
-            window.try_find("menu-view").is_none(),
-            "running a row folds the strip"
+            window.try_find("top-menu").is_none() && window.try_find("menu-view").is_some(),
+            "running a row closes the menu and keeps the strip"
         );
     })
     .expect("pick calendar");

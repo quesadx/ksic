@@ -60,13 +60,7 @@ impl Shell {
                     .h_full()
                     .gap_1()
                     .child(top_menu_trigger(self.menu_bar_open, cx))
-                    // The strip is a transient menu bar: a click anywhere else folds it.
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        if this.menu_bar_open && this.open_menu.is_none() {
-                            this.menu_bar_open = false;
-                            cx.notify();
-                        }
-                    }))
+                    // The strip stays out until the trigger (now an X) folds it.
                     .when(self.menu_bar_open, |left| {
                         // The strip is an overlay: sliding it out must not move the
                         // jump control off the window's midline.
@@ -129,27 +123,32 @@ impl Shell {
                         )
                     }),
             )
-            .when(self.vault.is_some(), |bar| {
-                // No fill at rest, like the menu labels: the tint appears on hover only.
-                let jump = ButtonCustomVariant::new(cx)
-                    .foreground(cx.theme().foreground)
-                    .hover(cx.theme().list_hover)
-                    .active(cx.theme().list_active);
-                bar.child(
-                    Button::new("top-bar-jump")
-                        .label("Go to note")
-                        .icon(Icon::new(IconName::Search))
-                        .custom(jump)
-                        .small()
-                        .gap_2()
-                        .px_3()
-                        .tooltip("Jump to a note in this vault")
-                        .accessibility_label("Go to note")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_palette(PaletteMode::Notes, window, cx);
-                        })),
-                )
-            })
+            // The strip overlays the bar, so in a narrow window it would paint over the
+            // jump control; the control yields while it is out (File > Go to note stays).
+            .when(
+                self.vault.is_some() && !self.strip_covers_jump(window),
+                |bar| {
+                    // No fill at rest, like the menu labels: the tint appears on hover only.
+                    let jump = ButtonCustomVariant::new(cx)
+                        .foreground(cx.theme().foreground)
+                        .hover(cx.theme().list_hover)
+                        .active(cx.theme().list_active);
+                    bar.child(
+                        Button::new("top-bar-jump")
+                            .label("Go to note")
+                            .icon(Icon::new(IconName::Search))
+                            .custom(jump)
+                            .small()
+                            .gap_2()
+                            .px_3()
+                            .tooltip("Jump to a note in this vault")
+                            .accessibility_label("Go to note")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_palette(PaletteMode::Notes, window, cx);
+                            })),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex()
@@ -177,6 +176,12 @@ impl Shell {
                         |right, controls| right.child(controls),
                     ),
             )
+    }
+
+    /// Whether the open menu strip reaches the centred jump control's left edge.
+    fn strip_covers_jump(&self, window: &Window) -> bool {
+        let centre = f32::from(window.viewport_size().width) / f32::from(window.rem_size()) / 2.;
+        self.menu_bar_open && centre - scale::TOP_JUMP / 2. < MENU_TRIGGER_REMS + MENU_STRIP_REMS
     }
 
     pub(super) fn toggle_menu(&mut self, menu: TopMenu, cx: &mut Context<Self>) {
@@ -233,11 +238,8 @@ impl Shell {
                 .border_r_1()
                 .border_b_1()
                 .border_color(border)
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     this.open_menu = None;
-                    if event.position.y > window.rem_size() * TOP_BAR_REMS {
-                        this.menu_bar_open = false;
-                    }
                     cx.notify();
                 }))
                 .children(rows),
@@ -818,7 +820,6 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         action(this, window, cx);
                         this.open_menu = None;
-                        this.menu_bar_open = false;
                         cx.notify();
                     }))
             })
@@ -880,7 +881,6 @@ impl Shell {
                 let Some(action) = action else { return };
                 action(self, window, cx);
                 self.open_menu = None;
-                self.menu_bar_open = false;
             }
             _ => return,
         }

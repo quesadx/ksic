@@ -124,14 +124,15 @@ so zoom scales the whole app.
   slides File, View, Settings and Help out from behind the trigger as one quiet row: no
   dividers, the same 12px leading inset and an even gap between labels, each the full
   bar height. The trigger turns into an X while the strip is out, and the open menu
-  takes the active fill. The strip is transient: running a row, or a click anywhere
-  outside the top bar, folds it back behind the trigger. File carries the create
+  takes the active fill. The strip stays out until the X (or Escape on a bare strip)
+  folds it back behind the trigger; running a row or clicking elsewhere only closes the open menu. File carries the create
   actions (note, folder, from template, daily note), the note
   actions, then Go to note, Search notes, Find in note and Command palette, so every
   keyboard entry point also has a pointer path. Help carries Show welcome guide and Create a theme. The strip is an overlay, so the vault name at the right (12px
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
-  control on the window's midline. The bar's bottom hairline paints over the labels, so
+  control on the window's midline. When a narrow window or zoom lets the open strip reach
+  that control, the control hides until the strip folds (File carries Go to note). The bar's bottom hairline paints over the labels, so
   the seam runs unbroken from edge to edge. On Linux with client-side decorations the top
   bar is also the window bar: empty bar drags and double-click zooms, and a trailing group
   cut by a full-height hairline holds 32px square minimize, maximize/restore and close
