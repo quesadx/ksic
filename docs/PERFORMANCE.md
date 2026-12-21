@@ -54,6 +54,29 @@ Surfaces with a recorded budget that has no script yet (they need a vault fixtur
 load and reminder poll (Run 27: 10 and 4 ms at 330 files), the first index (Run 26) and the PDF open (Run 28). Their
 probes stay `#[ignore]`d in the tree; the commands are in their runs.
 
+## Run 31 - 2026-12-20 (task M63-006): 0.1.6-preview re-measured
+
+Same host and method as Run 30: `scripts/budget.sh all 5` on the fat-LTO release build of the version-bumped branch (rust 1.100.0,
+`gpui-kit` 0.13.0), private headless sway, medians of 5. The release adds Calendar work (end dates, span bars, measured month
+rows) and a top-bar change; nothing touched startup, a timer, a thread or an allocation on the first frame.
+
+| | 0.1.5-preview (Run 30) | 0.1.6-preview | Budget |
+|---|---:|---:|---:|
+| Launch to first frame | 37 ms | **37 ms** | 45 |
+| `RssAnon` | 9.3 MB | **9.3 MB** | 10.0 |
+| Total resident | 77.4 MB | 77.3 MB | |
+| Threads | 21 | 21 | |
+| CPU, first 6 s | 50 ms | 50 ms | 65 |
+| Idle wake-ups | 6 /s | 6 /s | 7 |
+| Stripped binary | 57.4 MB | 57.47 MB | 58.5 |
+| Keystroke 20 KB / 200 KB (LTO off) | 1.44 / 7.03 ms | 1.46 / 6.84 ms | 1.8 / 8.0 |
+| Garden carry, 5,000 notes (LTO off) | 3.32 ms | 3.02 ms | 4.0 |
+| Web wasm raw / brotli | 24.92 / 7.16 MB | 24.92 / 7.16 MB | 26.0 / 7.6 |
+
+Every budget is met and nothing moved beyond noise. Not measured: the Calendar's own cost with many events (the month grid
+now builds one slot list per week row; it is the same O(events in view) as before, and the 330-file calendar still loads in the
+background as in Run 27). The wind floor (M62-003) is covered in that task's log.
+
 ## Run 30 - 2026-12-20 (task M62-001): 0.1.5-preview re-measured
 
 Same host and method as Run 22: `scripts/budget.sh all 5` on the fat-LTO release build of the version-bumped branch (rust 1.100.0,

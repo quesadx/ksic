@@ -2,7 +2,11 @@
 
 ## Where we are
 
-**0.1.5-preview is released** ([M62-001](tasks/M62-001-release-0.1.5.md), PERFORMANCE.md Run 30): the performance campaign.
+**0.1.6-preview is released** ([M63-006](tasks/M63-006-release-0.1.6.md), PERFORMANCE.md Run 31): the Calendar release (events that span
+days, a date jump, double-click to add, span bars on fixed lanes, cells that hold what fits, small windows and every theme, the menu
+strip that stays out, the Garden wind floor); start, memory and CPU unchanged.
+
+0.1.5-preview ([M62-001](tasks/M62-001-release-0.1.5.md), Run 30) was the performance campaign.
 It follows 0.1.4-preview ([M57-001](tasks/M57-001-release-0.1.4.md): 375 themes and the instant picker, 61 ms to first
 frame, 9.9 MB idle, Run 22). The campaign: M61-001 took the start to 37 ms and 9.3 MB (Run 24), M61-009 cut a large note's memory by half (RAM.md Run 17) and M61-002 halved the first index of a 5,000-note vault (Run 26); M61-005 made a calendar's load 25x and its reminder poll 65x cheaper (Run 27); M61-006 made a Garden carry step 31x and a first layout 5x to 80x cheaper, took 22 MB off its first open at 50,000 notes,
 moved a big drawing's export off the UI thread (2.5 s to 8 ms) and fixed a PDF cache livelock (Run 28); M61-011 cut the web bundle by 45% and put every number behind `scripts/budget.sh` (Run 29). Ships
@@ -71,7 +75,7 @@ new `todo` task.
    budget (PERFORMANCE.md "Budgets", Run 29). Left over: [M61-031](tasks/M61-031-web-bundle-dependency-weight.md).
    **The six campaign tasks are done.** Misses stay filed with numbers (M61-017 to M61-031); the claims in the README remain measured numbers only.
 
-**Next release (0.1.6-preview), before any feature:** [M62-002](tasks/M62-002-release-0.1.6-big-scale.md) closes the four
+**Next release (0.1.7-preview), before any feature:** [M62-002](tasks/M62-002-release-0.1.6-big-scale.md) closes the four
 50,000-scale limits named in 0.1.5's release note (the Garden carry [M61-028](tasks/M61-028-garden-carry-wood.md), the drawing
 frames [M61-029](tasks/M61-029-drawing-frames-without-tiles.md), the first index [M61-022](tasks/M61-022-first-index-at-50k.md), the hidden
 PDF [M61-030](tasks/M61-030-pdf-file-held-while-hidden.md)) and releases.
@@ -177,5 +181,6 @@ Every phase below is done. The task files are the evidence.
 | M57 | Release 0.1.4-preview, 375 themes | 2026-12-18 |
 | M61 | Ultra performance campaign: start 61 -> 37 ms, big notes, first index, calendar, Garden, drawings, PDF, web bundle -45%, budgets and `scripts/budget.sh` | 2026-12-20 |
 | M62 | Release 0.1.5-preview, the performance campaign | 2026-12-20 |
+| M63 | Calendar polish (end dates, date jump, span bars, measured cells, theme-safe fills), the menu strip that stays out, Release 0.1.6-preview | 2026-12-20 |
 
 Finished plans and spikes are in [archive/](archive/).

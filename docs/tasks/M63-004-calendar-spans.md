@@ -37,7 +37,7 @@ and lines for Month and Week, measured month rows, compact cells, narrow columns
       `+n more` show a count; the Day panel lists everything.
 - [x] Narrow columns keep titles readable (no icon; Week stacks the time).
 - [x] The wash is opaque, so selected/today cells do not tint it, and only as strong as
-      every bundled theme's text allows (test over 377 themes); today's date uses
+      every bundled theme's text allows (test over all 375 themes); today's date uses
       `on_accent`.
 - [x] Light theme and 800x600 checked in Xephyr; graph updated; `check.sh` passes.
 

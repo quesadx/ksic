@@ -1,3 +1,48 @@
+# Release note — 0.1.6-preview
+
+**A calendar you can plan with.** The Calendar gets the basics it was missing and a cleaner
+look, and it holds up in small windows and in every theme. Start, memory and CPU did not
+move: 37 ms, 9.3 MB idle (budgets re-measured, see below).
+
+- **Events can span days.** The event form has an **End date** next to Date, so a trip, an
+  exam week or a retreat is one event. All-day and timed events both work, an end before the
+  start is refused, and moving the start moves the end with it. Imported multi-day events
+  keep their length when you edit them. Events are still plain `.ics` files.
+- **Spans look like spans.** All-day and multi-day events are bars on one row for the whole
+  week, with an accent edge where they start and their title on their first day, in the
+  Month and Week views. Single-day events stay plain lines; a repeating event ends with a
+  repeat icon (the old `↻` and `↳` marks are gone).
+- **Get anywhere in one step.** Click the month or week title, or press **G**, to jump to
+  any date. **Double-click a day** to start an event on it (nothing is saved until Save).
+  Previous, next and New event show their keys in their tooltips. An empty day offers
+  **New event**.
+- **Cells hold what fits.** A month cell lists as many events as its real height holds, then
+  `+n more`. In a window too small for that, a cell shows how many events the day has and the
+  Day panel lists them. Narrow Week columns stack the time over the title so titles stay readable.
+- **Today stands out and the grid is calmer**: today is a filled accent square, day numbers
+  and weekday heads line up on the left, and other months' events are muted.
+- **Works in every theme.** The span fill is the theme's own accent, only as strong as that
+  theme's text can bear (a test checks all 375 themes), and a selected day never dulls a bar.
+- **The menu strip stays out.** File, View, Settings and Help no longer fold when you run a
+  row or click elsewhere; the X folds them. In a narrow window the strip and **Go to note**
+  no longer paint over each other.
+- **The Garden always sways a little.** About one day in fifteen the wind used to drop to
+  dead air and freeze every plant; it now keeps a faint breath.
+
+Known limits, each with a task: a repeating event cannot yet end on a date or repeat every
+N weeks, the Week view is a list per day (no hour grid), and a bar's title is cut to its
+first day's width. The four 50,000-note limits from 0.1.5 are next, in 0.1.7.
+
+No change to your files or settings.
+
+## Install
+
+- **Nix:** `nix run github:quesadx/ksic`, or `nix run github:quesadx/ksic#gl` off NixOS.
+- **No Nix:** download `ksic-preview-0.1.6-x86_64.flatpak` below, then
+  `flatpak install --user ./ksic-preview-0.1.6-x86_64.flatpak`.
+
+Still a raw preview: back up your vault. Not included: sync, an updater.
+
 # Release note — 0.1.5-preview
 
 **Faster, lighter, and measured.** No new screens: this release is the performance

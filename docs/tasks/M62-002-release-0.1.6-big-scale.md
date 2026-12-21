@@ -1,6 +1,6 @@
 ---
 id: M62-002
-title: Next release (0.1.6-preview): the 50,000 cases
+title: Next release (0.1.7-preview): the 50,000 cases
 phase: M62
 status: todo
 depends_on: [M62-001]
@@ -10,7 +10,7 @@ branch: ""
 ## Goal
 
 Close the four limits 0.1.5-preview states in its release note, all of them at "50k" scale (50,000 notes or shapes, or a
-tens-of-MB PDF), then release 0.1.6-preview with the budgets re-measured. A normal vault is not affected today; this is
+tens-of-MB PDF), then release 0.1.7-preview with the budgets re-measured (0.1.6 shipped the Calendar release, M63-006). A normal vault is not affected today; this is
 about not breaking down for a big one.
 
 ## Context
@@ -27,7 +27,7 @@ The limits, with the measured number and the task that owns each (PERFORMANCE.md
 ## Scope
 
 In: do the four tasks above, in that order of expected gain per effort, each with a before and after in PERFORMANCE.md and a
-budget (add the ones with a stable probe to `scripts/budget.sh` and the Budgets table); then the release task for 0.1.6
+budget (add the ones with a stable probe to `scripts/budget.sh` and the Budgets table); then the release task for 0.1.7
 (copy [M62-001](M62-001-release-0.1.5.md)): version bump, `docs/RELEASE.md`, `scripts/budget.sh all 5`, tag, Latest.
 
 Out: features; stack, pin or vendored-crate changes (those need a `proposed` ADR first); D-0074 stays the user's call.
@@ -37,7 +37,7 @@ Out: features; stack, pin or vendored-crate changes (those need a `proposed` ADR
 - [ ] Each of the four cases meets its goal, or the log says what was tried and why not (and files the next task).
 - [ ] The Budgets table and `budget.sh` cover every case that now meets a goal.
 - [ ] Start, idle `RssAnon`, CPU and wake-ups are not worse than Run 30 beyond noise.
-- [ ] 0.1.6-preview released and marked Latest; `./scripts/check.sh` passes.
+- [ ] 0.1.7-preview released and marked Latest; `./scripts/check.sh` passes.
 
 ## Verification
 
