@@ -242,13 +242,24 @@ so zoom scales the whole app.
   that opens the shared date picker on the selected day (G), so any date is one step
   away; the previous, next and New event tooltips carry their keys (PageUp, PageDown,
   N). Day numbers and weekday heads are left-aligned in both views; today's number is a
-  filled accent square (the one fill of the accent besides all-day bands), and a day of
-  another month is muted along with its events. A month cell lists as many events as its
-  height holds (at least three and `+n more`, at most eight, estimated from the window
-  height and zoom), then `+n more`. Timed events lead with a muted time; a repeating one
-  ends with a 12px Lucide repeat icon. All-day and multi-day events sit on a wash of the
-  accent (`theme::accent_wash`): a span names itself on its first day and on each week's
-  Monday, and every covered day keeps the band so the span reads as one. No glyph
+  filled accent square (page-colour text via `theme::on_accent`; the one solid fill of the
+  accent besides the bar edge), and a day of
+  another month is muted along with its events. A month cell lists as many lines as its
+  measured height holds (the grid reads its own row height while painting; at most
+  twelve), then `+n more`; where a cell is too short for an event and `+n more` it lists
+  nothing and shows a muted count beside the day number (`3`, read as `3 events`), and the
+  Day panel carries the list. Timed one-day events are plain lines: a muted time, the
+  title, and a 12px Lucide repeat icon at the end for a series. All-day and multi-day
+  events are bars: square, on a wash of the accent (`theme::accent_wash`: opaque, the accent
+  blended into the page and only as strong as the theme's own text can bear, so it is the
+  same on the selected day, today and a hovered cell, and in every theme), one line high
+  with a hairline between stacked bars, and a `MARK` (4px) accent edge on the day the bar
+  starts. A bar keeps one lane for the whole week row, so a span is one straight bar
+  (a lane another day uses stays an empty line); where it goes on past a day it runs
+  flush through the cell padding to the cell edge, and an open end at the row's edge says
+  it continues in the next or previous week. The title is on the bar's first day in the
+  row (its start, or the Monday); the Week view draws the same bars in the same order,
+  flush through the column padding. No glyph
   markers: repeats and continuations are an icon and words (`, repeats`, `, continued`
   in the accessible label). One click selects a day; a double-click also opens a new
   event on it (the form is unsaved until Save). The Day panel lists all-day events, then
@@ -259,7 +270,9 @@ so zoom scales the whole app.
   always draw, and saving the first event creates `calendar/`. The grid holds its place
   while events load. The event form pairs Date with End date (`Same day` until one is
   chosen; the picker's `No date` returns to it) and Time with End time; moving the start
-  moves the end date with it, and an end before the start is refused in the picker.
+  moves the end date with it, and an end before the start is refused in the picker. In a narrow column (under 9rem,
+  `scale::CALENDAR_COLUMN_ROOMY`) the repeat icon goes and the Week view stacks a timed
+  line's time over its title, so a title always has room.
 - Note tabs: one 32px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
   cell at the end. The active tab uses the content fill; the strip shares the sidebar

@@ -158,6 +158,10 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
     let month = calendar_view::month_label(today);
     let week = calendar_view::week_label(&calendar_view::week_days(tomorrow));
     cx.update_window(handle, |_, window, cx| {
+        // A window the cells fit four events in; the grid measures a frame late.
+        window.resize(size(px(1400.), px(1000.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
         window.render_frame(cx);
 
         assert!(window.try_find("calendar").is_some());
@@ -287,6 +291,9 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
+        // Cells that hold their events (the default test window is too short for that).
+        window.resize(size(px(1400.), px(1000.)));
+        window.bounds_changed(cx);
         window.render_frame(cx);
         window.click("tab-calendar", cx);
     })
@@ -294,6 +301,7 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
         window.render_frame(cx);
 
         // The pane opens the grid and its selected-day companion together.
@@ -627,6 +635,8 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         );
         // A narrow content pane stacks each pair instead of letting a wrapped
         // label push one control out of line.
+        window.resize(size(px(800.), px(600.)));
+        window.bounds_changed(cx);
         shell.update(cx, |shell, cx| {
             shell.set_sidebar_width(SIDEBAR_MAX_WIDTH, cx)
         });
@@ -649,6 +659,9 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
             "stacked fields share a column"
         );
         shell.update(cx, |shell, cx| shell.set_sidebar_width(SIDEBAR_WIDTH, cx));
+        window.resize(size(px(1400.), px(1000.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
         window.render_frame(cx);
         window.input("New event", cx);
         window.press("enter", cx);
@@ -2844,6 +2857,8 @@ fn a_tall_window_lists_more_events_per_day_than_a_short_one(cx: &mut TestAppCont
     open_calendar(handle, cx);
 
     let shown = |window: &mut Window, cx: &mut App| {
+        // The grid measures its rows while painting, so the count settles a frame later.
+        window.render_frame(cx);
         window.render_frame(cx);
         (0..8)
             .filter(|n| {
@@ -2865,8 +2880,65 @@ fn a_tall_window_lists_more_events_per_day_than_a_short_one(cx: &mut TestAppCont
             short < tall,
             "{short} lines in a short window, {tall} in a tall one"
         );
-        assert!(short >= 3, "a short window still lists three events");
+        assert!(
+            short >= 1,
+            "a short window still lists an event beside `+n more`"
+        );
         assert!(window.try_find(format!("calendar-more-{today}")).is_some());
+
+        // The smallest window stacks the Day panel under the grid, so a cell has no room
+        // for a line: it lists nothing, says how many there are, and stays clean.
+        window.resize(size(px(640.), px(480.)));
+        window.bounds_changed(cx);
+        let tiny = shown(window, cx);
+        assert_eq!(tiny, 0, "no event line is drawn where none fits");
+        assert!(window.try_find(format!("calendar-more-{today}")).is_none());
+        assert_eq!(
+            window.find(format!("calendar-count-{today}")).label(),
+            Some("8 events"),
+            "the count stands in for the lines"
+        );
+        // The day is still reachable: its click selects it and the panel lists the events.
+        window.click(format!("calendar-day-{today}"), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find_all_by_label("08:00 Item 0").len(), 1);
     })
     .expect("fit the cell to the window");
+}
+
+#[gpui_kit::test]
+fn the_week_draws_bars_above_the_lines_and_keeps_titles_in_narrow_columns(cx: &mut TestAppContext) {
+    let (temp, today, _) = calendar_fixture();
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("w", cx);
+        window.render_frame(cx);
+        // All-day events sit in a strip that does not scroll, above the timed lines.
+        let bars = window.find(format!("calendar-week-bars-{today}")).bounds();
+        let column = today.weekday().to_monday_zero_offset();
+        // Slot 0 is the all-day bar, slot 1 the first timed line.
+        let line = window
+            .find(format!("calendar-event-{today}-{column}-1"))
+            .bounds();
+        assert!(bars.bottom() <= line.top(), "bars come first");
+
+        // A narrow window stacks a timed line's time over its title and drops the icon;
+        // the label still says it repeats, and no title is left without width.
+        window.resize(size(px(800.), px(600.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-week-grid").is_some());
+        for label in ["09:00 Standup"] {
+            let pill = window.find_all_by_label(label);
+            assert!(!pill.is_empty(), "{label} is still drawn");
+            for pill in pill {
+                assert!(pill.bounds().size.width > px(30.), "{label} keeps room");
+            }
+        }
+    })
+    .expect("week bars and narrow columns");
 }

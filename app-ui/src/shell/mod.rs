@@ -502,6 +502,9 @@ pub struct Shell {
     workspace_pending: std::cell::RefCell<Option<(PathBuf, Workspace)>>,
     /// A background workspace write is in flight.
     workspace_saving: std::cell::Cell<bool>,
+    /// Height in pixels of one month-grid week row, measured while painting, so a cell
+    /// lists the lines it really holds. Zero until the first frame has laid it out.
+    calendar_row_height: Rc<std::cell::Cell<f32>>,
     /// A window close from the frame is waiting on the dirty prompt, not a quit.
     quit_closes_window: bool,
     /// Whether this window writes the vault's disposable workspace.json. Torn-off
@@ -1492,6 +1495,7 @@ impl Shell {
             split_exit_seq: 0,
             workspace_pending: std::cell::RefCell::new(None),
             workspace_saving: std::cell::Cell::new(false),
+            calendar_row_height: Rc::new(std::cell::Cell::new(0.)),
             quit_closes_window: false,
             owns_workspace: !fresh,
             pending_replace: None,

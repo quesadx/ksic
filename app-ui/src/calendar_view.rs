@@ -269,6 +269,115 @@ impl CalendarData {
     }
 }
 
+/// One line of a day cell or week column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot<'a> {
+    /// An all-day or multi-day event drawn as a bar. `open_left` and `open_right` say
+    /// the event goes on past that edge (the previous or next day of the row, or a
+    /// neighbouring week), so the bar runs flush to the cell edge there.
+    Bar {
+        item: &'a CalendarItem,
+        /// The first day of this bar in the row: it carries the title.
+        named: bool,
+        open_left: bool,
+        open_right: bool,
+    },
+    /// A lane another day's bar uses, kept so a span stays on one row all week.
+    Gap,
+    /// A timed one-day event, a plain line under the bars.
+    Line(&'a CalendarItem),
+}
+
+impl Slot<'_> {
+    /// Whether the slot is an event (a gap is only space).
+    pub(crate) fn is_event(&self) -> bool {
+        !matches!(self, Slot::Gap)
+    }
+}
+
+/// The lines of each day of one Monday-first `week`: bars first, each on the same lane
+/// every day it covers, then timed events by time. One lane per overlapping span, as
+/// few as fit, so a span reads as one row across the week.
+pub(crate) fn week_slots<'a>(
+    data: &'a CalendarData,
+    week: &[Date],
+    category: Option<&str>,
+) -> Vec<Vec<Slot<'a>>> {
+    let (Some(&first), Some(&last)) = (week.first(), week.last()) else {
+        return Vec::new();
+    };
+    // Each bar once, over the part of the row it covers.
+    let mut bars: Vec<(&CalendarItem, Date, Date)> = Vec::new();
+    for day in week {
+        for item in data
+            .events_on(*day)
+            .filter(|item| item.is_band() && item.has_category(category))
+        {
+            let key = |other: &&CalendarItem| {
+                other.name == item.name && other.uid == item.uid && other.start == item.start
+            };
+            if !bars.iter().any(|(seen, _, _)| key(seen)) {
+                bars.push((item, item.start.max(first), item.last.min(last)));
+            }
+        }
+    }
+    // Longest first within a start day, so the long bar keeps the top lane.
+    bars.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then(b.2.cmp(&a.2))
+            .then_with(|| a.0.summary.cmp(&b.0.summary))
+    });
+    let mut lane_ends: Vec<Date> = Vec::new();
+    let lanes: Vec<usize> = bars
+        .iter()
+        .map(
+            |(_, from, to)| match lane_ends.iter().position(|end| end < from) {
+                Some(lane) => {
+                    lane_ends[lane] = *to;
+                    lane
+                }
+                None => {
+                    lane_ends.push(*to);
+                    lane_ends.len() - 1
+                }
+            },
+        )
+        .collect();
+    week.iter()
+        .map(|&day| {
+            let mut slots: Vec<Slot> = Vec::new();
+            let depth = bars
+                .iter()
+                .zip(&lanes)
+                .filter(|((_, from, to), _)| *from <= day && day <= *to)
+                .map(|(_, lane)| lane + 1)
+                .max()
+                .unwrap_or(0);
+            for lane in 0..depth {
+                let bar = bars
+                    .iter()
+                    .zip(&lanes)
+                    .find(|((_, from, to), at)| **at == lane && *from <= day && day <= *to);
+                slots.push(match bar {
+                    Some(((item, from, _), _)) => Slot::Bar {
+                        item,
+                        named: day == *from,
+                        open_left: day > item.start,
+                        open_right: day < item.last,
+                    },
+                    None => Slot::Gap,
+                });
+            }
+            slots.extend(
+                data.events_on(day)
+                    .filter(|item| !item.is_band() && item.has_category(category))
+                    .map(Slot::Line),
+            );
+            slots
+        })
+        .collect()
+}
+
 /// The scheme of an event reference in a note: `[Exam - Wed 16 Dec 14:00](event:UID)`.
 pub(crate) const EVENT_SCHEME: &str = "event:";
 
@@ -1155,5 +1264,87 @@ mod tests {
         );
         let data = load(&root).expect("load");
         assert!(data.items.is_empty(), "{:?}", data.items);
+    }
+
+    #[test]
+    fn a_span_keeps_one_lane_across_the_week_and_bars_lead_the_lines() {
+        let mut data = CalendarData::default();
+        let day = |d| date(2026, 11, d);
+        let mut add = |uid: &str, from, to, time: Option<&str>| {
+            data.items.push(item_of(
+                "a.ics",
+                uid,
+                (day(from), day(to)),
+                time,
+                uid,
+                (false, false),
+                None,
+                day(from).at(9, 0, 0, 0),
+            ));
+        };
+        add("long", 23, 29, None);
+        add("short", 24, 25, None);
+        add("late", 26, 26, None);
+        add("timed", 24, 24, Some("09:00"));
+        // Starts the week before and ends inside this one.
+        add("carried", 18, 24, None);
+        data.finish();
+        let week = week_days(day(23));
+        let slots = week_slots(&data, &week, None);
+        let name = |slot: &Slot| match slot {
+            Slot::Bar { item, .. } => item.uid.clone(),
+            Slot::Gap => "-".to_owned(),
+            Slot::Line(item) => format!("{}:line", item.uid),
+        };
+        let rows: Vec<Vec<String>> = slots
+            .iter()
+            .map(|day| day.iter().map(name).collect())
+            .collect();
+        // The longest bar keeps the top lane for the whole week.
+        assert_eq!(rows[0], ["long", "carried"]);
+        // Tue 24: short takes a third lane; the timed line follows the bars.
+        assert_eq!(rows[1], ["long", "carried", "short", "timed:line"]);
+        // Wed 25: carried ended; its lane stays as a gap so short does not jump up.
+        assert_eq!(rows[2], ["long", "-", "short"]);
+        // Thu 26: a later bar reuses the freed lane instead of adding one.
+        assert_eq!(rows[3], ["long", "late"]);
+        for (day, row) in rows.iter().enumerate() {
+            assert_eq!(row[0], "long", "{day}");
+        }
+        let Slot::Bar {
+            named,
+            open_left,
+            open_right,
+            ..
+        } = slots[0][1]
+        else {
+            panic!("a bar");
+        };
+        assert!(
+            named && open_left && open_right,
+            "carried: opens on both sides"
+        );
+        let Slot::Bar {
+            named,
+            open_left,
+            open_right,
+            ..
+        } = slots[2][0]
+        else {
+            panic!("a bar");
+        };
+        assert!(
+            !named && open_left && open_right,
+            "a middle day is open both ways"
+        );
+        let Slot::Bar {
+            open_left,
+            open_right,
+            ..
+        } = slots[6][0]
+        else {
+            panic!("a bar");
+        };
+        assert!(open_left && !open_right, "the last day closes on the right");
     }
 }

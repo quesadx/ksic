@@ -362,8 +362,16 @@ fn calendar_fixture() -> (TempDir, jiff::civil::Date, jiff::civil::Date) {
 
 fn open_calendar(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
+        // A desktop-sized window: the Day panel beside the grid and cells that hold their
+        // events. The grid measures its rows while painting, so it settles a frame on.
+        // Tests of the small layouts resize themselves.
+        window.resize(size(px(1400.), px(1000.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
         window.render_frame(cx);
         window.press("ctrl-shift-c", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
     })
     .expect("open calendar");
     cx.run_until_parked();

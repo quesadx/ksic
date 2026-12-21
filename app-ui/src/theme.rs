@@ -35,10 +35,53 @@ pub(crate) fn accent(theme: &Theme) -> Hsla {
     theme.colors.ring
 }
 
+/// The most of the accent a wash carries: enough to read as a band.
+const WASH: f32 = 0.16;
+
+/// How much accent a wash can carry on `background` and still leave `text` and `muted`
+/// readable: [`WASH`], less for a scheme whose accent sits near its text colour.
+fn wash_alpha(text: Rgb, muted: Rgb, background: Rgb, accent: Rgb) -> f32 {
+    let readable = |alpha: f32| {
+        let wash = scheme::mix(background, accent, alpha);
+        scheme::contrast(text, wash) >= scheme::TEXT_CONTRAST
+            && scheme::contrast(muted, wash) >= WASH_MUTED_CONTRAST
+    };
+    // Quarter steps of WASH down to none: 16%, 12%, 8%, 4%, 0.
+    (0..=4_i8)
+        .map(|step| WASH * f32::from(4 - step) / 4.)
+        .find(|alpha| readable(*alpha))
+        .unwrap_or(0.)
+}
+
+/// Quiet text (continuation days, other months) only needs the large-text ratio.
+const WASH_MUTED_CONTRAST: f32 = 3.0;
+
+fn rgb_of(color: Hsla) -> Rgb {
+    let color = gpui_kit::Rgba::from(color);
+    let byte = |channel: f32| (channel * 255.).round().clamp(0., 255.) as u8;
+    [byte(color.r), byte(color.g), byte(color.b)]
+}
+
 /// A quiet wash of the accent: the fill behind all-day and multi-day events in the grid.
-/// It is the accent at low opacity so every theme keeps its own hue.
+/// It keeps the theme's hue, is only as strong as the theme's own text can bear, and is
+/// opaque (the accent already blended into the page), so a bar looks the same on the
+/// selected day, today or a hovered cell: the cell's tint never shows through it.
 pub(crate) fn accent_wash(theme: &Theme) -> Hsla {
-    accent(theme).opacity(0.16)
+    let (background, accent) = (rgb_of(theme.background), rgb_of(accent(theme)));
+    let alpha = wash_alpha(
+        rgb_of(theme.foreground),
+        rgb_of(theme.muted_foreground),
+        background,
+        accent,
+    );
+    color(scheme::mix(background, accent, alpha))
+}
+
+/// Text on a solid accent fill (today's date). Every scheme's accent reads against its
+/// page at the text contrast (checked when the palette is derived), so the page colour
+/// reads on the accent too; `primary_foreground` carries no such promise.
+pub(crate) fn on_accent(theme: &Theme) -> Hsla {
+    theme.background
 }
 
 /// The built-in themes' accent for a mode.
@@ -538,5 +581,43 @@ mod tests {
                 crate::scale::BASE_PX * crate::scale::NOTE_TEXT
             );
         });
+    }
+
+    #[test]
+    fn text_stays_readable_on_the_accent_wash_and_fill_in_every_bundled_theme() {
+        use scheme::{TEXT_CONTRAST, contrast, derive, mix};
+        let mut bad = Vec::new();
+        let mut faint = Vec::new();
+        for scheme in scheme::bundled().chain([builtin_scheme(true), builtin_scheme(false)]) {
+            let p = derive(&scheme);
+            let alpha = wash_alpha(p.text, p.muted_text, p.background, p.accent);
+            let wash = mix(p.background, p.accent, alpha);
+            if contrast(p.text, wash) < TEXT_CONTRAST {
+                bad.push(format!("{}: text on the wash", scheme.name));
+            }
+            if contrast(p.muted_text, wash) < WASH_MUTED_CONTRAST {
+                bad.push(format!("{}: muted text on the wash", scheme.name));
+            }
+            // A wash that fades to nothing would hide the bars: the accent edge and the
+            // fill must both survive on all but a handful of schemes.
+            if alpha < WASH / 2. {
+                faint.push(scheme.name.clone());
+            }
+            // The page colour on a solid accent: today's date.
+            if contrast(p.background, p.accent) < TEXT_CONTRAST {
+                bad.push(format!("{}: date on the accent", scheme.name));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{} problems:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
+        assert!(
+            faint.len() <= 8,
+            "{} themes get a wash under half strength: {faint:?}",
+            faint.len()
+        );
     }
 }

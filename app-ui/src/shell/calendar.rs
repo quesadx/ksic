@@ -3,6 +3,8 @@
 use super::dialogs::dialog_footer;
 use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
+use crate::calendar_view::Slot;
+use gpui_kit::gpui::canvas;
 
 use std::path::{Component, Path};
 use std::time::Duration;
@@ -1871,7 +1873,9 @@ impl Shell {
         // strip under the grid when the area is too narrow for both.
         let measure = self.main_measure(window);
         let beside = measure >= scale::DAY_PANEL_BESIDE_MIN;
-        let lines = month_cell_lines(window, beside);
+        let lines = month_cell_lines(window, beside, self.calendar_row_height.get());
+        let roomy = (measure - if beside { scale::DAY_PANEL } else { 0. }) / 7.
+            >= scale::CALENDAR_COLUMN_ROOMY;
 
         let body = match &self.calendar_data {
             // The grid keeps its place while events load, so the tab never flashes a
@@ -1879,8 +1883,10 @@ impl Shell {
             CalendarLoad::Loading => {
                 let none = CalendarData::default();
                 match view.span {
-                    CalendarSpan::Month => self.calendar_month(&none, view, today, lines, cx),
-                    CalendarSpan::Week => self.calendar_week(&none, view, today, cx),
+                    CalendarSpan::Month => {
+                        self.calendar_month(&none, view, today, (lines, roomy), cx)
+                    }
+                    CalendarSpan::Week => self.calendar_week(&none, view, today, roomy, cx),
                 }
             }
             CalendarLoad::Error(error) => {
@@ -1891,8 +1897,8 @@ impl Shell {
             // An empty calendar still draws the grid: due tasks and today live there, and
             // a blank first visit reads as broken. The Day panel says the day is quiet.
             CalendarLoad::Loaded(data) => match view.span {
-                CalendarSpan::Month => self.calendar_month(data, view, today, lines, cx),
-                CalendarSpan::Week => self.calendar_week(data, view, today, cx),
+                CalendarSpan::Month => self.calendar_month(data, view, today, (lines, roomy), cx),
+                CalendarSpan::Week => self.calendar_week(data, view, today, roomy, cx),
             },
         };
 
@@ -2192,7 +2198,7 @@ impl Shell {
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
-        lines: usize,
+        (lines, roomy): (usize, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -2211,12 +2217,38 @@ impl Shell {
         }
         let days = calendar_view::month_days(view.anchor);
         let mut weeks = Vec::with_capacity(6);
-        for week in days.chunks(7) {
+        for (row, week) in days.chunks(7).enumerate() {
+            let slots = calendar_view::week_slots(data, week, view.category.as_deref());
             let mut cells = Vec::with_capacity(7);
-            for date in week {
-                cells.push(self.calendar_day(*date, data, view, today, lines, cx));
+            for (date, slots) in week.iter().zip(slots) {
+                cells.push(self.calendar_day(*date, slots, view, today, (lines, roomy), cx));
             }
-            weeks.push(div().flex_1().min_h_0().flex().children(cells));
+            let height = self.calendar_row_height.clone();
+            weeks.push(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .children(cells)
+                    // Measures the real row so cells list what they hold, not a guess.
+                    .when(row == 0, |week| {
+                        week.child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    let now = f32::from(bounds.size.height);
+                                    if (height.get() - now).abs() > 0.5 {
+                                        height.set(now);
+                                        window.refresh();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    }),
+            );
         }
         div()
             .id("calendar-month-grid")
@@ -2235,6 +2267,7 @@ impl Shell {
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
+        roomy: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -2243,29 +2276,43 @@ impl Shell {
         let active = theme.list_active;
         let hover = theme.list_hover;
         let accent = crate::theme::accent(theme);
-        let on_accent = theme.primary_foreground;
+        let on_accent = crate::theme::on_accent(theme);
         let days = calendar_view::week_days(view.anchor);
         let category = view.category.as_deref();
+        let slots = calendar_view::week_slots(data, &days, category);
         let mut columns = Vec::with_capacity(7);
         for (index, day) in days.iter().enumerate() {
             let date = *day;
             let selected = date == view.anchor;
             let is_today = date == today;
-            let mut children: Vec<AnyElement> = Vec::new();
-            for (item_index, item) in data
-                .events_on(date)
-                .filter(|item| item.has_category(category))
-                .enumerate()
-            {
-                children.push(calendar_pill(
-                    format!("calendar-event-{date}-{index}-{item_index}"),
-                    item,
-                    date,
-                    true,
-                    false,
-                    cx,
-                ));
-            }
+            let style = SlotStyle {
+                inset: scale::X2,
+                dim: false,
+                gap: 0.,
+                roomy,
+                stack: true,
+            };
+            // Bars sit in a strip above the scrolling list: a scroll area clips, and a
+            // bar must run out through the column's padding to the next day's bar.
+            let split = slots[index]
+                .iter()
+                .take_while(|slot| !matches!(slot, Slot::Line(_)))
+                .count();
+            let mut draw = |range: std::ops::Range<usize>| -> Vec<AnyElement> {
+                range
+                    .map(|at| {
+                        calendar_slot(
+                            format!("calendar-event-{date}-{index}-{at}"),
+                            slots[index][at],
+                            date,
+                            style,
+                            cx,
+                        )
+                    })
+                    .collect()
+            };
+            let bars = draw(0..split);
+            let children = draw(split..slots[index].len());
             columns.push(
                 div()
                     .id(format!("calendar-day-{date}"))
@@ -2328,6 +2375,18 @@ impl Shell {
                                     .child(date.day().to_string()),
                             ),
                     )
+                    .when(!bars.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .id(format!("calendar-week-bars-{date}"))
+                                .test_support()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(bars),
+                        )
+                    })
                     .child(
                         div()
                             .id(format!("calendar-week-events-{date}"))
@@ -2356,10 +2415,10 @@ impl Shell {
     fn calendar_day(
         &self,
         date: jiff::civil::Date,
-        data: &CalendarData,
+        slots: Vec<Slot<'_>>,
         view: &CalendarView,
         today: jiff::civil::Date,
-        lines: usize,
+        (lines, roomy): (usize, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -2368,27 +2427,29 @@ impl Shell {
         let active = theme.list_active;
         let hover = theme.list_hover;
         let accent = crate::theme::accent(theme);
-        let on_accent = theme.primary_foreground;
+        let on_accent = crate::theme::on_accent(theme);
         let foreground = theme.foreground;
         let selected = date == view.anchor;
         let is_today = date == today;
         let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
-        let category = view.category.as_deref();
-        let events: Vec<_> = data
-            .events_on(date)
-            .filter(|item| item.has_category(category))
-            .collect();
-        // A cell lists as many events as its height holds and counts the rest as
+        // A cell lists as many lines as its measured height holds and counts the rest as
         // `+n more`; the Day panel holds the full list.
-        // shortcut: the line count is estimated from the window height, not measured, so
-        // a very tall band or a wrapped line may clip (overflow is hidden); upgrade to
-        // measured cell heights if that shows.
-        let total = events.len();
+        let events = slots.iter().filter(|slot| slot.is_event()).count();
+        // A cell too short for even one line lists nothing: a count beside the day
+        // number says there is something, and the Day panel lists it.
+        let compact = lines == 0;
         // Everything that fits; otherwise one line less, which `+n more` takes.
-        let shown = if total <= lines {
-            total
+        let shown = if compact {
+            0
+        } else if slots.len() <= lines {
+            slots.len()
         } else {
-            lines.saturating_sub(1)
+            lines - 1
+        };
+        let extra = if compact {
+            0
+        } else {
+            slots[shown..].iter().filter(|slot| slot.is_event()).count()
         };
         // The Monday-first grid: only the columns after the first draw a hairline.
         let left_border = date.weekday().to_monday_zero_offset() != 0;
@@ -2399,7 +2460,7 @@ impl Shell {
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .justify_start()
+                .justify_between()
                 .gap_1()
                 .child(
                     // Today is a filled accent square: the one place the accent fills.
@@ -2412,20 +2473,38 @@ impl Shell {
                         })
                         .child(date.day().to_string()),
                 )
+                .when(compact && events > 0, |row| {
+                    row.child(
+                        div()
+                            .id(format!("calendar-count-{date}"))
+                            .test_support()
+                            .aria_label(count_label(events, "event"))
+                            .px_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(events.to_string()),
+                    )
+                })
                 .into_any_element(),
         );
-        for (index, item) in events.iter().take(shown).enumerate() {
-            children.push(calendar_pill(
+        let style = SlotStyle {
+            inset: scale::X1,
+            dim: !in_month,
+            // A hairline keeps stacked bars apart.
+            gap: scale::HAIRLINE_PX,
+            roomy,
+            stack: false,
+        };
+        for (index, slot) in slots.iter().take(shown).enumerate() {
+            children.push(calendar_slot(
                 format!("calendar-event-{date}-{index}"),
-                item,
+                *slot,
                 date,
-                false,
-                !in_month,
+                style,
                 cx,
             ));
         }
-        if total > shown {
-            let extra = total - shown;
+        if extra > 0 {
             // Not a control: a click lands on the cell, which selects the day, and the
             // Day panel lists everything on it.
             children.push(
@@ -2856,47 +2935,93 @@ fn parse_categories(raw: &str) -> Vec<String> {
     categories
 }
 
-/// A month cell never lists fewer lines than this (three events and `+n more`), nor more
-/// than the Day panel's glance is worth.
-const MONTH_CELL_MIN_LINES: usize = 4;
-const MONTH_CELL_MAX_LINES: usize = 9;
+/// A month cell lists at most this many lines, however tall the window.
+const MONTH_CELL_MAX_LINES: usize = 12;
 
-/// How many event lines a month cell holds at this window height and zoom, so a tall
-/// window lists what a short one folds into `+n more`.
-fn month_cell_lines(window: &Window, beside: bool) -> usize {
-    let height = f32::from(window.viewport_size().height) / f32::from(window.rem_size());
-    // Under the grid the Day panel takes its strip, at most 40% of the pane.
-    let panel = if beside {
-        0.
+/// How many event lines a month cell holds, or zero when it can hold none (the cell
+/// then shows a count). `measured` is the real height of a week row
+/// in pixels, read while painting; before the first frame it is zero and the height is
+/// worked out from the window, which is close enough for one frame.
+fn month_cell_lines(window: &Window, beside: bool, measured: f32) -> usize {
+    let rem = f32::from(window.rem_size());
+    let row = if measured > 0. {
+        measured
     } else {
-        scale::DAY_PANEL_STACKED_H.min(height * 0.4)
+        let height = f32::from(window.viewport_size().height) / rem;
+        // Under the grid the Day panel takes its strip, at most 40% of the pane.
+        let panel = if beside {
+            0.
+        } else {
+            scale::DAY_PANEL_STACKED_H.min(height * 0.4)
+        };
+        (height - scale::CALENDAR_CHROME - panel) / 6. * rem
     };
-    let cell = (height - scale::CALENDAR_CHROME - panel) / 6.;
-    // Each cell opens with its number row, then 12px lines at a 1.1 line height.
-    let fit = (cell - scale::ROW) / (scale::ICON_SM * 1.1);
-    (fit.max(0.) as usize).clamp(MONTH_CELL_MIN_LINES, MONTH_CELL_MAX_LINES)
+    // A cell opens with its number row; every line is 12px at a 1.1 line height plus the
+    // hairline under it, and the cell's own top hairline and padding take two pixels.
+    let text = scale::ICON_SM * rem * 1.1;
+    let fit = (row - 2. * scale::HAIRLINE_PX - text) / (text + scale::HAIRLINE_PX);
+    // One line alone cannot hold an event and `+n more`, so below two the cell is compact.
+    let lines = fit.max(0.) as usize;
+    if lines < 2 {
+        0
+    } else {
+        lines.min(MONTH_CELL_MAX_LINES)
+    }
 }
 
-pub(super) fn calendar_pill(
+/// How a grid line is drawn, by where it sits.
+#[derive(Clone, Copy)]
+pub(super) struct SlotStyle {
+    /// The container's side padding in rems: a bar that goes on past a day's edge runs
+    /// out through it to the cell edge, so a span reads as one bar.
+    pub(super) inset: f32,
+    /// A day of another month: its text is quieter.
+    pub(super) dim: bool,
+    /// Space under a line in px, so stacked bars stay apart.
+    pub(super) gap: f32,
+    /// The columns are wide enough for a time, a title and the repeat icon on one line.
+    /// Below that the icon goes (the accessible label still says it repeats) and, where
+    /// `stack` is set, the time sits above the title so the title keeps its room.
+    pub(super) roomy: bool,
+    pub(super) stack: bool,
+}
+
+/// One line of a day cell or week column: a bar for an all-day or multi-day event, a
+/// plain line for a timed one, or the empty space of a lane another day uses.
+pub(super) fn calendar_slot(
     id: String,
-    item: &crate::calendar_view::CalendarItem,
+    slot: Slot<'_>,
     date: jiff::civil::Date,
-    // A week column names a span on every day; a month cell only where it starts and
-    // where a new week row begins, so a long span reads in each row without repeating.
-    name_every_day: bool,
-    // A day of another month in the month grid: its events are quieter.
-    dim: bool,
+    style: SlotStyle,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let theme = cx.theme();
     let hover = theme.list_hover;
     let muted = theme.muted_foreground;
-    // All-day and multi-day events sit on a wash of the accent; timed ones lead with
-    // their time. The accent marks only that, so state colours stay unambiguous.
-    let wash = item.is_band().then(|| crate::theme::accent_wash(theme));
+    let (item, bar) = match slot {
+        // An invisible line of the same height keeps the lanes below it in place.
+        Slot::Gap => {
+            return div()
+                .flex_shrink_0()
+                .text_xs()
+                .mb(px(style.gap))
+                .child("\u{a0}")
+                .into_any_element();
+        }
+        Slot::Bar {
+            item,
+            named,
+            open_left,
+            open_right,
+        } => (item, Some((named, open_left, open_right))),
+        Slot::Line(item) => (item, None),
+    };
+    // Bars sit on the accent wash with a MARK-wide accent edge where they start;
+    // timed lines lead with their time. Starting days and this month are the anchor.
+    let wash = crate::theme::accent_wash(theme);
+    let edge = crate::theme::accent(theme);
     let starts = date == item.start;
-    // The start day is the anchor; later days and other months' days are quieter.
-    let color = if starts && !dim {
+    let color = if (starts || bar.is_some()) && !style.dim {
         theme.foreground
     } else {
         theme.muted_foreground
@@ -2906,18 +3031,18 @@ pub(super) fn calendar_pill(
     let menu_name = item.name.clone();
     let menu_uid = item.uid.clone();
     let label = item.label_on(date);
-    // The time is metadata and the summary is the title, as in the Day list; the grid
-    // keeps one line by truncating the summary, not the whole row.
     let time = starts.then(|| item.time.clone()).flatten();
-    let named = starts || name_every_day || date.weekday() == jiff::civil::Weekday::Monday;
-    // The repeat icon trails the title so titles stay aligned. A no-break space keeps an
-    // unnamed band's line height.
+    // A bar names itself on its first day in the row; the rest only carry the colour.
+    let named = bar.is_none_or(|(named, _, _)| named);
+    // A no-break space keeps an unnamed bar's line height.
     let summary = if named {
         item.summary.clone()
     } else {
         "\u{a0}".to_owned()
     };
-    let repeats = item.recurring && starts;
+    let repeats = item.recurring && named && style.roomy;
+    let stacked = style.stack && !style.roomy && time.is_some();
+    let (open_left, open_right) = bar.map_or((false, false), |(_, left, right)| (left, right));
     div()
         .id(id)
         .test_support()
@@ -2925,12 +3050,22 @@ pub(super) fn calendar_pill(
         .flex_shrink_0()
         .text_xs()
         .text_color(color)
-        .w_full()
+        .mb(px(style.gap))
         .px_1()
         .truncate()
         .cursor_pointer()
-        .when_some(wash, |pill, wash| pill.bg(wash))
-        .hover(move |pill| pill.bg(hover))
+        .when(bar.is_none(), |line| line.w_full())
+        .when(bar.is_some(), |line| line.bg(wash))
+        // The edge where the bar starts; an open edge runs on to the cell's.
+        .when(bar.is_some() && !open_left, move |line| {
+            line.border_l(rems(scale::MARK)).border_color(edge)
+        })
+        .when(open_left, |line| line.ml(rems(-style.inset)))
+        .when(open_right, |line| line.mr(rems(-style.inset)))
+        // A bar keeps its colour on hover; only a plain line takes the hover tint.
+        .when(bar.is_none(), move |line| {
+            line.hover(move |line| line.bg(hover))
+        })
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.edit_calendar_event(&name, uid.clone(), window, cx);
         }))
@@ -2952,7 +3087,8 @@ pub(super) fn calendar_pill(
         .child(
             div()
                 .flex()
-                .items_center()
+                .when(stacked, |row| row.flex_col().items_start())
+                .when(!stacked, |row| row.items_center())
                 .gap_1()
                 .w_full()
                 .min_w_0()
