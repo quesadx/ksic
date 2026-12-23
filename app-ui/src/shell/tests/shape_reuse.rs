@@ -217,7 +217,10 @@ fn a_reused_frame_commits_the_same_rows_as_a_fresh_shaping(cx: &mut TestAppConte
     frames(cx, handle, 3);
     let reused_before = reuse(cx, &shell);
     frames(cx, handle, 1);
-    assert!(reuse(cx, &shell) > reused_before, "the frame reused the shaping");
+    assert!(
+        reuse(cx, &shell) > reused_before,
+        "the frame reused the shaping"
+    );
     let reused = rows(cx);
     // Another text and back: the last frame shapes the same text from scratch (a new
     // content generation cannot hit the cache).
