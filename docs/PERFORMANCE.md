@@ -54,6 +54,46 @@ Surfaces with a recorded budget that has no script yet (they need a vault fixtur
 load and reminder poll (Run 27: 10 and 4 ms at 330 files), the first index (Run 26) and the PDF open (Run 28). Their
 probes stay `#[ignore]`d in the tree; the commands are in their runs.
 
+## Run 33 - 2026-12-23 (task M66-004): the Garden in flat fills, with bloom and cloud shadows, is cheaper
+
+Host as Run 24 (shared with a browser and other apps; load average 2.4 to 5.9 during the A/B rounds). The Garden
+lost its lit copies (a head is two fills, not three), its two-tone leaves (one path per age bucket, not two), its
+halo rings (one shadow layer, not two) and the trees' lit patches, and gained a GPU-blurred glow behind every fresh
+head of 5.4 px and up and the clouds' shadows (a few dozen blurred puffs over the pane at most, only while the wind
+moves). `garden_scale_cost` now pins the hour to noon: it read the clock, so its light (and now its bloom and
+clouds) depended on when it ran. Headless probe, release test profile (LTO off, 16 codegen units),
+`MALLOC_ARENA_MAX=1`, 5,000 notes in 100 folders, one process per run, medians of 5. "Before" is 84fb462 (the task's
+parent plus the pinned hour), "after" d9fb5f2; first the two sequentially on a quiet host, then both alternating in
+two rounds of 5 (for the zoomed-out windy row, which the first pair did not have):
+
+```
+KSIC_BENCH_NOTES=5000 KSIC_BENCH_FOLDERS=100 MALLOC_ARENA_MAX=1 <test binary> garden_scale_cost --ignored --nocapture --test-threads=1
+```
+
+| Garden, 5,000 notes, noon | Before | After | Change |
+|---|---:|---:|---:|
+| Idle frame (bloom on fresh heads) | 1.592 ms | **1.509 ms** | -5% |
+| Pan step + frame | 1.592 ms | 1.508 ms | -5% |
+| Windy frame (wind 0.6: sway, bloom and clouds) | 1.595 ms | **1.513 ms** | -5% |
+| Zoomed-out frame (the whole world in view) | 2.252 ms | 2.092 ms | -7% |
+| Zoomed-out windy frame (alternating rounds 1 and 2) | 2.381 / 2.751 ms | 2.130 / 2.553 ms | -11% / -7% |
+| Zoom step + frame | 1.873 ms | 1.803 ms | -4% |
+| First frame after a load | 1.948 ms | 1.796 ms | -8% |
+| Carry one cell + frame (layout-bound) | 2.944 ms | 2.918 ms | noise |
+| Home frame (the shell alone) | 1.038 ms | 1.048 ms | noise |
+| `RssAnon` after the first open / reload peak | 14,912 / 17,380 KiB | 14,912 / 17,380 KiB | none |
+
+The headless harness builds the scene and does not render it, so it cannot see what the blurred shapes cost the GPU.
+Measured on the real app instead, release builds of both commits (LTO off), the Garden in front at noon with the
+wind on (20 frames a second), dark theme, 1920x1080 at 150%, under a private Xephyr, where Vulkan runs on llvmpipe and
+every pixel of the blur is CPU work (a pessimistic setup), `utime + stime` over 6 s after 3 s to settle, before and
+after alternating, 5 rounds: **12.48 -> 11.89 s of CPU per 6 s (-4.7%)**, raw before 12.61 12.40 12.40 12.48 13.12,
+after 11.82 11.75 11.96 11.89 12.13. The shapes the flat marks dropped cost more to raster than the glows and clouds
+cost to blur. Not measured: a real GPU, where both are a fraction of this.
+
+Start, idle `RssAnon`, idle CPU and wake-ups were not re-measured: the change adds no timer, thread or cache (the
+clouds ride the wind's existing 20-frame loop), and the Garden is never on the first frame.
+
 ## Run 32 - 2026-12-23 (task M61-017): a big note's steady frame stops rebuilding every row
 
 Host as Run 24 (shared with other agents' builds during the run, so before and after were interleaved).

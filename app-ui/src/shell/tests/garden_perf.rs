@@ -307,6 +307,11 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
         }
         let out = frame(window, cx, &mut |_, _| {});
         println!("zoomed-out frame (the whole world in view): {out:?}");
+        // The same with a wind: the most clouds a pane can hold, over every plant.
+        let _gale = garden::TestWind::blow(0.6);
+        let out_windy = frame(window, cx, &mut |_, _| {});
+        drop(_gale);
+        println!("zoomed-out windy frame: {out_windy:?}");
         for _ in 0..12 {
             shell.update(cx, |shell, cx| shell.garden_zoom(2., None, window, cx));
             window.render_frame(cx);

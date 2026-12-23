@@ -31,7 +31,9 @@ The dark theme is a layered gray, not near-black: content, sidebar and chrome ea
 get their own step so panels read as separate surfaces and hairlines stay visible.
 Light mode mirrors the roles (`#fcfcfd` content, `#f2f2f4` chrome, `#d9dbe0` hairline,
 accent `#2b63d9`). Radius is `0` for every control and surface, `radius_lg` included;
-shadows are off; surfaces stay solid. The one exception is the raised button (below). The View menu's checkable **Dark theme** row flips between ksic's own
+shadows are off; surfaces stay solid. The one exception is the raised button (below). The
+Garden's world is not chrome: its marks are flat fills as well, and its light (the bloom on
+fresh flowers and the clouds' shadows, Structure > Garden) is the one soft thing in the app. The View menu's checkable **Dark theme** row flips between ksic's own
 dark and light at runtime and writes `theme` back to `settings.json`; the app does not
 follow the OS appearance.
 
@@ -312,10 +314,12 @@ so zoom scales the whole app.
   up to 12 times if it would land on a bed, in front of one, on a label or under
   another canopy), so a busy folder has its own grove that never shuffles and a small
   one has at least one. A pine is a folder with no note edited in 30 days, a round tree
-  one in use. Both read in two tones: a round tree has a sunlit patch, a pine three
-  chubby tiers (skirts sagging a little, 2.6 tree radii tall) with the left half of each
-  tier lit, both in the same batched sunlit path. Both stand on a flat shadow
-  and are quieter than plants (40 to 50% success green). A tree never stands on or in
+  one in use. Each is one flat fill, as every mark in the Garden is: a round tree a lumpy
+  crown, a pine three chubby tiers (skirts sagging a little, 2.6 tree radii tall), the
+  success green mixed into the ground (45% for a crown, 58% for a pine) as one opaque
+  colour, so no trunk shows through a crown, on a trunk of bark (the theme's red and
+  yellow mixed and taken down to a quiet brown, 70% over the ground). Both stand on a
+  flat shadow and are quieter than plants. A tree never stands on or in
   front of a bed or on a label, and the floor between beds is empty. One plant per note
   on a 2:1 dimetric grid (96px by 48px tile), drawn in code and nudged up to a quarter
   tile off its cell centre by a hash of its path, so no row is ruled and a note keeps
@@ -326,21 +330,29 @@ so zoom scales the whole app.
   tip, as wide as the pane allows around it. The stem scales with note length on a log
   curve (capped at 3rem) and is a tapered shape, 0.11 rem wide at the foot and 0.064 at
   the tip, so it grows with the world's zoom. Leaves are pointed ovals that rise from it,
-  alternating sides (a lily's long, slim and steep, a sunflower's broad and low), those on
-  the left in a lighter green, and count incoming references (at most 12, fewer on short
-  stems). One construction makes every head, lit from the upper left like the trees: a
-  silhouette, a lighter copy of it (or, on a star, the petals that face the light) and a
-  dark eye, in tones of the kind's own colour. A rose is five rounded lobes round a small
-  eye, a lily a slim six-point star with a tiny one, a sunflower ten spiky petals round a
-  big dark disc (a seed head's brown). A head is 0.36 to 0.46 rem in radius; three
-  references open the bud half as big again; under 5.4 px (zoomed out) it sheds the lit
-  copy, and under 3.2 px it is a plain diamond. Heads take the theme's red (rose), light
-  magenta (lily) and light yellow (sunflower). The colour fades from success green to
-  muted gray over 30 days without an edit, and a head fades from its own flower colour to
-  the same gray, so a stale garden is gray whatever grew in it. Stems and leaves batch into
-  16 age buckets of two paths per frame, heads into 24 kinds by four ages (dimmed or not)
-  of three tones, plus the selected plant's five, so a frame paints at most 109 plant
-  paths however many notes there are. A
+  alternating sides (a lily's long, slim and steep, a sunflower's broad and low), in the
+  stem's own green, and count incoming references (at most 12, fewer on short stems). One
+  construction makes every head, in two flat fills and no shading: a silhouette and its
+  centre. A rose is five rounded lobes round a small pale centre, a lily a slim six-point
+  star round a tiny one (the pale centre is the sunflower's yellow, kept a step lighter
+  than the petals so it still reads once both have gone gray), a sunflower ten spiky
+  petals round a big dark disc (its yellow in shade, a seed head's brown). A head is 0.36
+  to 0.46 rem in radius; three references open the bud half as big again; under 5.4 px
+  (zoomed out) a rose's lobes round off with fewer corners, and under 3.2 px a head is a
+  plain diamond. Heads take the theme's red (rose), light magenta (lily) and light yellow
+  (sunflower). The colour fades from success green to muted gray over 30 days without an
+  edit, and a head and its centre fade from their own colours to the same gray, so a
+  stale garden is gray whatever grew in it. Stems and leaves batch into 16 age buckets of
+  one path per frame, heads into 24 kinds by four ages (dimmed or not) of two fills, plus
+  the selected plant's three, so a frame paints at most 67 plant paths however many notes
+  there are. Every batch fills by the non-zero rule and every shape in it winds clockwise,
+  so a leaf over its stem, two heads that touch or a pool over a bed's strip of shade
+  merge and never cut a hole. A fresh head blooms: behind it (over the foliage, under
+  every head) a soft disc of its own colour, blurred out to about two and a half radii,
+  in GPUI's blurred shadow (one instanced batch, no texture, no extra pass). The glow
+  fades with the note's age (none past about three weeks); a dimmed head and one under
+  5.4 px have none, and the pointed plant glows in the accent. How strongly is the
+  hour's (Garden daylight, below). A
   bed carries one grass tuft per note,
   placed by the bed's hash so it never shuffles. The garden
   opens undimmed; hover, or the first arrow key, draws accent roots along the plot
@@ -394,13 +406,18 @@ so zoom scales the whole app.
   pane's own fill 12%, so the pane barely moves and the world carries the mood. Bright
   colours take up to 65% less, so a light theme lands on pastel (cream, peach, lilac)
   while a dark one keeps its mood. A minute of the clock moves no mark by two of 255
-  levels. The pane gets one graded ground fill under the world. Shadows are tiny soft
-  pools in two layers (a halo at half the core's alpha) in the hour's shade tone
-  darkened to 30% (55% on a bright ground, and fainter), red at golden hour and navy
-  at night, never flat black: under every tree and plant, and a strip along each bed's
-  two front edges, never under a slab's see-through faces. They lean away from the sun
-  (east at dawn, west at golden hour), short at noon and at midnight, taller plants
-  throw longer ones; a plant's pool has eight and six corners where a canopy has ten.
+  levels. The pane gets one graded ground fill under the world. Shadows are one flat
+  layer: the ground itself at 30% of its light, tinted by the hour's shade tone
+  (red-brown at golden hour, navy at night, never flat black), laid at the hour's alpha
+  (fainter on a bright ground), so a shadow is darker than what it falls on at every hour
+  on any theme, never a pale pool on a dark ground: under every tree and plant, and a
+  strip along each bed's two front edges, never under a slab's see-through faces. They
+  lean away from the sun (east at dawn, west at golden hour), short at noon and at
+  midnight, taller plants throw longer ones; a plant's pool has eight corners where a
+  canopy's has ten. The hour also sets the bloom (20% of a head's colour by day, about a
+  third at dawn and golden hour, 40% at night, like a lantern) and how much of a cloud's
+  shadow shows (all of it by day, less at dawn and golden hour, a third at dusk, none
+  from 21:30 to 4:30, when there is no sun to cast one); daylight off has neither.
   Settings: `garden_time` (`auto`, `dawn`, `day`, `golden`, `dusk`, `night` or `HH:MM`)
   and `garden_daylight` (0 to 100, 0 off); the command `Cycle time of day` steps the
   preset. `auto` repaints once a minute while the Garden is in front; a pinned time
@@ -418,10 +435,25 @@ so zoom scales the whole app.
   neighbours. A stem bends with the square of the way up: its tip moves by at most 0.3 of
   the plant's height and sinks as the stem arcs, and its leaves and head ride it. Trees lean
   a fifth of their radius with the gusts and do not flutter, a pine's higher tiers more;
-  grass tufts lean with their bed. Hover and click keep a plant's rest position. View > Garden wind switched off (saved in the layout file; the command `Toggle garden
-  wind`) and reduced motion all draw the world exactly as before. The welcome preview and
-  the Legend's pictures stand in dead air; the Legend's last line names the wind now
-  (`Still`, `Light`, `Breezy`, `Windy`, or `Off`).
+  grass tufts lean with their bed. Hover and click keep a plant's rest position. The wind
+  carries clouds (M66-004), whose shadows drift over the ground: a field on a lattice of
+  40-rem cells, at most one cloud a cell, picked by a hash of the date (a fifth to seven
+  tenths of the sky a day), sliding along the day's own heading at 0.3 to 1.2 rems a
+  second as the day is still or windy, wrapped to its 64-cell period so the slide stays
+  exact all day. A cloud is a round body flattened two to one, as the ground is, with a
+  smaller puff at one end or both, laid end to end (overlapping puffs doubled the shade
+  into a dark core), each a GPU-blurred shape (sigma half its half height) in the hour's
+  shadow colour at half a pool's alpha: a passing dimness, about a tenth darker on a dark
+  theme and less on a light one. Clouds lie on the ground, under the beds' see-through
+  tops (a bed dims as the floor does) and under every tree and plant, which stay crisp;
+  they follow the hour (Garden daylight) and thin out to nothing in the half hour either
+  side of midnight, when the next date's field takes over. Only the cells over the pane
+  are visited and only puffs that fall on it are painted, so a frame holds a few dozen at
+  most, whatever the vault. View > Garden wind switched off (saved in the layout file; the
+  command `Toggle garden wind`) and reduced motion draw the world exactly as before, under a
+  clear sky; with daylight off the wind still blows but no cloud casts a shadow. The
+  welcome preview and the Legend's pictures stand in dead air; the Legend's last line
+  names the wind now (`Still`, `Light`, `Breezy`, `Windy`, or `Off`).
 - Every view header (the Calendar's) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
   because the tab's close control closes the view. Other toolbars, pane headers and the
@@ -572,7 +604,8 @@ when the platform asks for reduced motion.
 - **Ambient.** The Garden's wind is the one figure with no end. While the Garden is
   rendered in a window someone is using and the day's wind moves, each render asks for one
   more repaint 50 ms later (20 frames a second on a timer, not the display's rate: a slow
-  sway reads as smooth at that pace and every frame is a whole window). An
+  sway reads as smooth at that pace and every frame is a whole window). The clouds'
+  shadows ride the same frames and add no timer of their own. An
   inactive window, another tab, View > Garden wind off and reduced motion ask for nothing,
   so the loop ends by itself and a quiet app keeps its few wake-ups a second.
 - **Glides.** Mouse-wheel line steps are taken back from GPUI and replayed over 150 ms

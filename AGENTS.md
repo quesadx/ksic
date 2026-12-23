@@ -214,7 +214,10 @@ rules are binding for every `app-ui` module, component and surface:
 
 - **Tokens and sizes.** Colours come only from `theme.rs` roles (`cx.theme()`,
   `theme::accent(theme)`); dimensions only from `scale.rs` or the kit's 4px helpers.
-  Never add literal colours, off-rhythm sizes, radii, shadows, gradients or blur.
+  Never add literal colours, off-rhythm sizes, radii, shadows, gradients or blur. The
+  Garden's world is not chrome: its marks are flat fills too, and its light (the bloom
+  on fresh flowers and the clouds' shadows, the user's request, M66-004) is the one blur
+  in the app, drawn only by `marks::paint_glow` and `paint_clouds`.
   Controls and panels are square; only state dots are circles. The one exception is
   the raised button: `.primary()` and `.danger()` buttons go through
   `format::raised` (3px corners, a 1px edge lit from above, DESIGN's

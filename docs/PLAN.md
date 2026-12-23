@@ -95,6 +95,10 @@ surface under Xephyr: a stale word count on drawing tabs, plurals, the theme gui
 menu in the rail's order with Garden, About under Help, 14px Legend buttons, aligned all-day titles and a tab menu that
 read the previous tab. Follow-up [M66-002](tasks/M66-002-editor-square-corners.md) (the Live editor's rounded tables,
 code and callouts; a vendored-crate patch, needs the user's sign-off first).
+[M66-004](tasks/M66-004-garden-flat-bloom-clouds.md) **done**: the Garden in flat fills (no lit copies on heads, one
+leaf green, opaque flat trees on bark trunks), shadows darker than the ground at every hour (they were pale pools on
+a dark theme), overlaps that merge instead of cutting holes, a soft bloom on fresh flowers and cloud shadows drifting
+with the wind; a Garden frame got 5-7% cheaper (PERFORMANCE.md Run 33).
 
 Calendar ([M63-001](tasks/M63-001-calendar-polish.md) done: end dates, date jump, double-click to add, icons for repeats, bands for spans): follow-ups [M63-002](tasks/M63-002-repeat-end-and-interval.md) (repeat end and interval) and [M63-003](tasks/M63-003-week-time-grid.md) (time-grid Week view), not scheduled.
 
