@@ -2,7 +2,7 @@
 id: M66-004
 title: Garden style - flat plants, bloom and cloud shadows
 phase: M66
-status: doing
+status: done
 depends_on: []
 branch: task/M66-004-garden-flat-bloom-clouds
 ---
@@ -64,7 +64,7 @@ Out:
       PERFORMANCE.md; idle numbers not touched (no startup, timer, thread or cache change).
 - [x] UI evidence under Xephyr: day, golden hour, dusk, night, light theme; README
       screenshots refreshed.
-- [ ] DESIGN.md describes the new marks; `./scripts/check.sh` passes.
+- [x] DESIGN.md describes the new marks; `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -113,6 +113,10 @@ nix develop -c ./scripts/check.sh
   so they show the flat marks and the bloom, not clouds). `graphify update .` (code graph
   current); the doc pass was not run for the reason M66-001 gives (no doc stamps in the
   manifest: a full semantic rebuild of every document).
+- 2026-12-23 agent: `./scripts/check.sh` passes (990 tests). Its first run failed one size
+  budget, 69.5 MB stripped against 58.5: `target/release/app-ui` was my LTO-off build for the
+  CPU comparison. Rebuilt with the shipped profile (fat LTO): 57.45 MB, as the Budgets table's
+  57.4 MB.
 
 ## Result
 

@@ -92,7 +92,8 @@ after 11.82 11.75 11.96 11.89 12.13. The shapes the flat marks dropped cost more
 cost to blur. Not measured: a real GPU, where both are a fraction of this.
 
 Start, idle `RssAnon`, idle CPU and wake-ups were not re-measured: the change adds no timer, thread or cache (the
-clouds ride the wind's existing 20-frame loop), and the Garden is never on the first frame.
+clouds ride the wind's existing 20-frame loop), and the Garden is never on the first frame. Stripped desktop binary
+(fat LTO): 57.45 MB, budget 58.5.
 
 ## Run 32 - 2026-12-23 (task M61-017): a big note's steady frame stops rebuilding every row
 
