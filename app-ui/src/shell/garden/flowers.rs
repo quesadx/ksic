@@ -1,36 +1,24 @@
-//! The flower: one construction for every kind, lit from the upper left like the trees
-//! and the pines.
+//! The flower: one construction for every kind, in flat fills like the rest of the app.
 //!
-//! A head is its silhouette, a lit copy of it pushed toward the light and an eye. The
-//! three kinds differ in the silhouette and nothing else, so they read as one family:
-//! a rose is five rounded lobes, a lily a slim six-point star, a sunflower a ring of ten
-//! petals round a dark disc. A stem is a tapered shape that scales with the world, and a
-//! leaf a pointed oval that rises from it. Every piece is a handful of corners: paint
-//! cost follows vertices, so far-off heads shed their detail first.
+//! A head is its silhouette and its centre, two solid colours and no shading. The three
+//! kinds differ in the silhouette and the centre, so they read as one family: a rose is
+//! five rounded lobes round a pale centre, a lily a slim six-point star round a tiny one, a
+//! sunflower a ring of ten petals round a dark seed disc. A stem is a tapered shape that
+//! scales with the world, and a leaf a pointed oval that rises from it. Every piece is a
+//! handful of corners: paint cost follows vertices, so far-off heads shed their detail first.
 
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::OnceLock;
 
-/// Where the light comes from: the upper left, as a unit vector (y grows down).
-const LIGHT: (f32, f32) = (-0.64, -0.77);
-
-/// The outline of a head: lobes round it, or points out of it, and how the light picks
-/// it out.
+/// The outline of a head: lobes round it, or points out of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Outline {
     /// `lobes` rounded petals; `depth` is how far a valley dips, as a share of the
-    /// radius (0 is a circle). A rounded head is lit by a copy of itself, `lit` as big
-    /// and pushed `lift` (a share of the radius) toward the light.
-    Scallop {
-        lobes: usize,
-        depth: f32,
-        lit: f32,
-        lift: f32,
-    },
+    /// radius (0 is a circle).
+    Scallop { lobes: usize, depth: f32 },
     /// `points` pointed petals; `valley` is how deep between two tips the outline
-    /// dips, as a share of the radius (1 is a circle). A pointed head is lit petal by
-    /// petal: the ones that face the light.
+    /// dips, as a share of the radius (1 is a circle).
     Star { points: usize, valley: f32 },
 }
 
@@ -48,7 +36,7 @@ impl Outline {
     /// the top.
     pub(super) fn corner(self, i: usize, n: usize, r: f32) -> (f32, f32) {
         let (angle, radius) = match self {
-            Self::Scallop { lobes, depth, .. } => {
+            Self::Scallop { lobes, depth } => {
                 let per = n / lobes;
                 // A valley, then up to the tip and back down: tips at the top of a lobe.
                 let k = (i % per) as f32 / per as f32;
@@ -73,55 +61,35 @@ impl Outline {
     }
 }
 
-/// Whether a petal whose tip points along `angle` faces the light.
-fn faces_light(angle: f32) -> bool {
-    angle.cos() * LIGHT.0 + angle.sin() * LIGHT.1 > 0.3
-}
-
-/// The petals of a `points`-pointed star that face the light, which are one run round
-/// it: the first of them and how many. `None` if none or all do.
-fn lit_run(points: usize) -> Option<(usize, usize)> {
-    let lit =
-        |petal: usize| faces_light(-FRAC_PI_2 + TAU * (petal % points) as f32 / points as f32);
-    let count = (0..points).filter(|&petal| lit(petal)).count();
-    let first = (0..points).find(|&petal| lit(petal) && !lit(petal + points - 1))?;
-    (count > 0 && count < points).then_some((first, count))
-}
-
 /// What makes a kind of head itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Shape {
     pub(super) outline: Outline,
-    /// The eye: its radius, its corners and where it sits (shares of the radius).
+    /// The centre: its radius (a share of the head's) and its corners.
     pub(super) eye: f32,
     pub(super) eye_sides: usize,
-    pub(super) eye_at: (f32, f32),
 }
 
 impl Kind {
     pub(super) fn shape(self) -> Shape {
         match self {
-            // Puffy rounded lobes, a lit rosette of the same lobes inside, a small eye.
+            // Puffy rounded lobes round a small pale centre.
             Self::Rose => Shape {
                 outline: Outline::Scallop {
                     lobes: 5,
                     depth: 0.2,
-                    lit: 0.66,
-                    lift: 0.16,
                 },
                 eye: 0.3,
                 eye_sides: 6,
-                eye_at: (0.03, 0.05),
             },
-            // A slim star: long pointed petals and a tiny eye.
+            // A slim star: long pointed petals and a tiny centre.
             Self::Lily => Shape {
                 outline: Outline::Star {
                     points: 6,
                     valley: 0.36,
                 },
-                eye: 0.2,
+                eye: 0.22,
                 eye_sides: 6,
-                eye_at: (0., 0.),
             },
             // A spiky ring round a big dark disc.
             Self::Sunflower => Shape {
@@ -131,44 +99,28 @@ impl Kind {
                 },
                 eye: 0.46,
                 eye_sides: 8,
-                eye_at: (0., 0.),
             },
         }
     }
 }
 
-/// A head's three tones, one batch each: the petals, the lit copy and the eye.
+/// A head's two fills, one batch each: the petals and the centre.
 pub(super) struct HeadPaths {
     petals: PathBuilder,
-    lit: PathBuilder,
     eye: PathBuilder,
 }
 
 impl HeadPaths {
     pub(super) fn new() -> Self {
         Self {
-            petals: PathBuilder::fill(),
-            lit: PathBuilder::fill(),
-            eye: PathBuilder::fill(),
+            petals: solid_fill(),
+            eye: solid_fill(),
         }
     }
 
-    /// The paths with the colour each is painted in, given the petals' colour.
-    pub(super) fn tones(self, petals: Hsla) -> [(PathBuilder, Hsla); 3] {
-        [
-            (self.petals, petals),
-            (self.lit, lit_tone(petals)),
-            (self.eye, deep_tone(petals)),
-        ]
-    }
-}
-
-/// `color` lifted toward the light: a touch lighter and a touch paler.
-pub(super) fn lit_tone(color: Hsla) -> Hsla {
-    Hsla {
-        s: color.s * 0.92,
-        l: (color.l + 0.08).min(0.97),
-        ..color
+    /// The paths with the colour each is painted in.
+    pub(super) fn tones(self, petals: Hsla, eye: Hsla) -> [(PathBuilder, Hsla); 2] {
+        [(self.petals, petals), (self.eye, eye)]
     }
 }
 
@@ -183,18 +135,26 @@ pub(super) fn deep_tone(color: Hsla) -> Hsla {
     }
 }
 
-/// A leaf on the lit side of the stem: lighter, in its own colour.
-pub(super) fn lit_leaf_tone(color: Hsla) -> Hsla {
-    Hsla {
-        l: (color.l + 0.07).min(0.97),
-        ..color
+/// The colour of a head's centre, given its petals' (`petals`, faded with age and dimmed
+/// as the head is) and the pale centre colour (`pale`, the sunflower's yellow, faded the
+/// same way). A sunflower's disc is its petals in shade; a rose's and a lily's centre is
+/// the pale colour, kept a step lighter than the petals so it still reads once both have
+/// faded to the gray.
+pub(super) fn centre_tone(kind: Kind, petals: Hsla, pale: Hsla) -> Hsla {
+    match kind {
+        Kind::Sunflower => deep_tone(petals),
+        Kind::Rose | Kind::Lily => Hsla {
+            l: pale.l.max((petals.l + 0.12).min(0.95)),
+            a: petals.a,
+            ..pale
+        },
     }
 }
 
-/// Smaller than this the head is a plain diamond; smaller than [`RICH`] it keeps its
-/// silhouette and eye and sheds the lit copy.
+/// Smaller than this the head is a plain diamond; smaller than [`RICH`] a rose's lobes
+/// round off with fewer corners, and no head glows.
 const SMALLEST: f32 = 3.2;
-const RICH: f32 = 5.4;
+pub(super) const RICH: f32 = 5.4;
 
 /// A kind's head in corners of a unit radius, built once: every head of the kind is
 /// these, scaled and moved. The trigonometry is not redone for every head of every
@@ -202,8 +162,6 @@ const RICH: f32 = 5.4;
 pub(super) struct Tables {
     /// The silhouette from afar (`[0]`) and up close (`[1]`).
     pub(super) petals: [Vec<(f32, f32)>; 2],
-    /// The lit copy, or the fan of lit petals, already pushed toward the light.
-    pub(super) lit: Vec<(f32, f32)>,
     pub(super) eye: Vec<(f32, f32)>,
 }
 
@@ -215,43 +173,14 @@ impl Shape {
                 .map(|i| self.outline.corner(i, n, 1.))
                 .collect::<Vec<_>>()
         };
-        let lit = match self.outline {
-            // The lit rosette is half as finely drawn: it is a quarter of the head.
-            Outline::Scallop {
-                lobes, lit, lift, ..
-            } => (0..lobes * 2)
-                .map(|i| {
-                    let (x, y) = self.outline.corner(i, lobes * 2, lit);
-                    (x + LIGHT.0 * lift, y + LIGHT.1 * lift)
-                })
-                .collect(),
-            // The petals that face the light are one run: a fan from the centre over the
-            // valley before the first, round every tip, to the valley after the last,
-            // laid over the petals already painted.
-            Outline::Star { points, .. } => {
-                lit_run(points).map_or_else(Vec::new, |(first, count)| {
-                    let n = points * 2;
-                    std::iter::once((0., 0.))
-                        .chain(
-                            (0..2 * count + 1)
-                                .map(|k| self.outline.corner((2 * first + n + k - 1) % n, n, 1.)),
-                        )
-                        .collect()
-                })
-            }
-        };
         let eye = (0..self.eye_sides)
             .map(|i| {
                 let angle = -FRAC_PI_2 + TAU * i as f32 / self.eye_sides as f32;
-                (
-                    self.eye_at.0 + self.eye * angle.cos(),
-                    self.eye_at.1 + self.eye * angle.sin(),
-                )
+                (self.eye * angle.cos(), self.eye * angle.sin())
             })
             .collect();
         Tables {
             petals: [outline(false), outline(true)],
-            lit,
             eye,
         }
     }
@@ -280,17 +209,13 @@ pub(super) fn paint_head(
         return;
     }
     let tables = tables(kind);
-    let rich = r >= RICH;
     corners(
         &mut paths.petals,
-        &tables.petals[usize::from(rich)],
+        &tables.petals[usize::from(r >= RICH)],
         at,
         r,
         p,
     );
-    if rich {
-        corners(&mut paths.lit, &tables.lit, at, r, p);
-    }
     corners(&mut paths.eye, &tables.eye, at, r, p);
 }
 
@@ -369,7 +294,8 @@ pub(super) fn stem(
 
 /// The six corners of a leaf: a pointed oval from the stem at `(x, y)` out to one `side`
 /// (-1 left, 1 right) and up by `rise` radians, `length` long and `width` across at its
-/// fullest. The first corner is the foot, the fourth the tip.
+/// fullest. The first corner is the foot, the fourth the tip. Clockwise on screen, as the
+/// stem is, so where the leaf's foot lies on the stem the two merge (`solid_fill`).
 pub(super) fn leaf_corners(
     (x, y): (f32, f32),
     side: f32,
@@ -386,11 +312,11 @@ pub(super) fn leaf_corners(
     };
     [
         at(0., 0.),
-        at(0.32, 1.),
-        at(0.72, 0.75),
-        at(1., 0.),
-        at(0.72, -0.75),
         at(0.32, -1.),
+        at(0.72, -0.75),
+        at(1., 0.),
+        at(0.72, 0.75),
+        at(0.32, 1.),
     ]
 }
 
@@ -435,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_has_its_own_silhouette_with_its_light_and_its_eye_inside_it() {
+    fn each_kind_has_its_own_silhouette_with_its_centre_inside_it() {
         let shapes = Kind::ALL.map(Kind::shape);
         assert!(shapes[0] != shapes[1] && shapes[1] != shapes[2] && shapes[0] != shapes[2]);
         for kind in Kind::ALL {
@@ -443,34 +369,47 @@ mod tests {
             let body = &t.petals[1];
             // A flower has the points or lobes of one: five at least.
             assert!(body.len() >= 12, "{kind:?}");
-            // The lit copy and the eye stay inside the head, give or take a sixteenth of
-            // the radius: a third of a pixel on a six pixel head.
-            for corner in t.lit.iter().chain(&t.eye) {
+            // The centre stays inside the head, give or take a sixteenth of the radius: a
+            // third of a pixel on a six pixel head.
+            for corner in &t.eye {
                 assert!(
                     inside(body, *corner) || edge_distance(body, *corner) < 1. / 16.,
                     "{kind:?}: {corner:?} leaves the silhouette"
                 );
             }
-            // The eye is the middle of the head, so the petals still read round it.
-            let off = shape.eye_at.0.hypot(shape.eye_at.1);
-            assert!(shape.eye + off < shape.outline.valley(), "{kind:?}");
-            match shape.outline {
-                Outline::Scallop { .. } => assert_eq!(t.lit.len(), 10, "{kind:?}"),
-                Outline::Star { points, .. } => {
-                    // The petals facing the light are a few of them, never none or all,
-                    // and the run is on the light's own side.
-                    let (first, lit) = lit_run(points).expect("some petals face the light");
-                    assert!(
-                        (1..=points / 2).contains(&lit),
-                        "{kind:?}: {lit} of {points}"
-                    );
-                    assert_eq!(t.lit.len(), 2 * lit + 2, "{kind:?}");
-                    let middle = first + lit / 2;
-                    assert!(
-                        faces_light(-FRAC_PI_2 + TAU * (middle % points) as f32 / points as f32),
-                        "{kind:?}"
-                    );
-                }
+            // The centre is the middle of the head, so the petals still read round it.
+            assert!(shape.eye < shape.outline.valley(), "{kind:?}");
+        }
+    }
+
+    /// Twice the signed area of a polygon on screen (y grows down): positive is clockwise.
+    fn winding(polygon: &[(f32, f32)]) -> f32 {
+        (0..polygon.len())
+            .map(|i| {
+                let ((x0, y0), (x1, y1)) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+                x0 * y1 - x1 * y0
+            })
+            .sum()
+    }
+
+    #[test]
+    fn every_shape_of_a_plant_winds_the_same_way_so_overlaps_merge() {
+        // The batches fill by the non-zero rule: a stem, its leaves on either side and every
+        // head turn clockwise, so a leaf over its stem or two heads that touch add up, and
+        // no hole is cut where they cross.
+        let stem = stem_corners((50., 100.), 60., 8., (6., 1.), (1., 0.5));
+        assert!(winding(&stem) > 0.);
+        for side in [-1., 1.] {
+            for rise in [0.5, 0.62, 0.85] {
+                let leaf = leaf_corners((10., 50.), side, (12., 3.), rise);
+                assert!(winding(&leaf) > 0., "side {side}, rise {rise}");
+            }
+        }
+        assert!(winding(&DIAMOND) > 0.);
+        for kind in Kind::ALL {
+            let t = tables(kind);
+            for shape in [&t.petals[0], &t.petals[1], &t.eye] {
+                assert!(winding(shape) > 0., "{kind:?}");
             }
         }
     }
@@ -551,19 +490,33 @@ mod tests {
     }
 
     #[test]
-    fn the_lit_tone_is_lighter_and_the_deep_one_darker_in_the_same_hue() {
+    fn a_disc_is_its_petals_in_shade_and_a_pale_centre_stays_lighter_than_its_petals() {
+        let pale = Hsla {
+            h: 0.14,
+            s: 0.9,
+            l: 0.7,
+            a: 1.,
+        };
         for hue in [0., 0.14, 0.38, 0.75] {
             for l in [0.35, 0.5, 0.7, 0.85] {
-                let base = Hsla {
-                    h: hue,
-                    s: 0.8,
-                    l,
-                    a: 1.,
-                };
-                let (lit, deep) = (lit_tone(base), deep_tone(base));
-                assert!(lit.l > base.l && deep.l < base.l);
-                assert!(lit.h == base.h && deep.h == base.h);
-                assert!(deep.s < base.s, "shade is quieter, not louder");
+                for a in [1., 0.35] {
+                    let petals = Hsla {
+                        h: hue,
+                        s: 0.8,
+                        l,
+                        a,
+                    };
+                    let disc = centre_tone(Kind::Sunflower, petals, pale);
+                    assert!(disc.l < petals.l && disc.h == petals.h && disc.a == a);
+                    assert!(disc.s < petals.s, "shade is quieter, not louder");
+                    for kind in [Kind::Rose, Kind::Lily] {
+                        // Fresh or faded to the gray, the centre is a step lighter than the
+                        // petals round it, in the pale colour's hue, dimmed with the head.
+                        let centre = centre_tone(kind, petals, pale);
+                        assert!(centre.l >= (petals.l + 0.12).min(0.95), "{kind:?} {l}");
+                        assert!(centre.h == pale.h && centre.a == a);
+                    }
+                }
             }
         }
     }

@@ -6,6 +6,11 @@
 //! character, an afternoon peak, a drift every three hours) under quick gusts that cross the
 //! world along the day's direction, and each plant sways on its own phase round the lean.
 //! It carries no data: like the light, it is the world's mood, not a fact about a note.
+//!
+//! The wind carries clouds. Their shadows are a field fixed to its own lattice that slides
+//! over the world along the day's heading, a little faster on a windy day: each cell of the
+//! lattice holds at most one cloud, picked by a hash, so the same moment has the same sky
+//! everywhere and a frame only visits the cells over the pane. Dead air has a clear sky.
 
 use super::*;
 use std::f32::consts::TAU;
@@ -62,6 +67,49 @@ const SPEED: f32 = 8.;
 const FLUTTER: f32 = 0.45;
 pub(super) const BEND: f32 = 0.3;
 
+/// The cloud field's lattice: cells this many rems across, each holding one cloud at most.
+const SKY_CELL: f32 = 40.;
+/// The field repeats every this many cells each way, so its drift wraps without a jump and
+/// stays exact in `f32` however long the day has run (unwrapped, it reaches tens of
+/// thousands of rems by evening, where one `f32` step is a fifth of a pixel).
+const SKY_CELLS: i32 = 64;
+/// How far a cloud's shadow reaches from its middle, in rems: its side puffs and their blur.
+const SKY_REACH: f32 = 18.;
+/// How long one day's clouds take to thin out before midnight, and the next day's to
+/// gather after it, in seconds: the field is the date's, so it changes at midnight, and
+/// it does so under an empty sky.
+const SKY_TURN: f64 = 1800.;
+
+/// One soft piece of a cloud's shadow on the ground, in world pixels: its middle and its
+/// half width and half height. Half as tall as wide, as the ground is on screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Puff {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) w: f32,
+    pub(super) h: f32,
+}
+
+/// A puff's blur (the Gaussian's sigma) as a share of its half height: soft enough to
+/// read as a shadow from far above, firm enough that its middle is one even shade.
+pub(super) const PUFF_BLUR: f32 = 0.5;
+
+impl Puff {
+    /// The blur of this puff, in world pixels.
+    pub(super) fn blur(&self) -> f32 {
+        self.h * PUFF_BLUR
+    }
+
+    /// Whether any of it, its blur's tail included (three sigmas), falls on `view`.
+    fn reaches(&self, view: &Rect) -> bool {
+        let tail = 3. * self.blur();
+        self.x + self.w + tail > view[0]
+            && self.x - self.w - tail < view[2]
+            && self.y + self.h + tail > view[1]
+            && self.y - self.h - tail < view[3]
+    }
+}
+
 /// The wind at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Wind {
@@ -76,6 +124,14 @@ pub(super) struct Wind {
     flutter: f32,
     /// What turns a gust's phase by the distance it has travelled, per rem along the wind.
     spread: [f32; 3],
+    /// How far the cloud field has slid, in rems along each axis, wrapped to its period.
+    drift: (f32, f32),
+    /// How much of the sky the day's clouds cover: the share of cells that hold one.
+    cover: f32,
+    /// The day's cloud field.
+    sky: u64,
+    /// How much of the field shows: 1 through the day, 0 at midnight.
+    sky_light: f32,
 }
 
 impl Default for Wind {
@@ -101,10 +157,15 @@ impl Wind {
             waves: [0.; 3],
             flutter: 0.,
             spread: [0.; 3],
+            drift: (0., 0.),
+            cover: 0.,
+            sky: 0,
+            sky_light: 0.,
         }
     }
 
-    /// A steady wind of `level`, for a test that must not depend on the date.
+    /// A steady wind of `level` under half a sky of clouds, for a test that must not depend
+    /// on the date.
     #[cfg(test)]
     pub(super) fn steady(level: f32) -> Self {
         Self {
@@ -114,6 +175,10 @@ impl Wind {
             waves: [1., 2., 3.],
             flutter: 1.,
             spread: GUSTS.map(|(period, _)| TAU / (period as f32 * SPEED)),
+            drift: (0., 0.),
+            cover: 0.5,
+            sky: 7,
+            sky_light: 1.,
         }
     }
 
@@ -137,6 +202,13 @@ impl Wind {
             let turns = (secs / period).fract() as f32;
             turns * TAU + TAU * jitter(seed, 20 + gust as u32)
         };
+        // The clouds slide along the day's own heading (the gusts' drift round it is too
+        // quick for them), 0.3 to 1.2 rems a second as the day is still or windy. The slide
+        // is worked out in f64 and wrapped to the field's period, so it is exact all day.
+        let angle = f64::from(TAU * jitter(seed, 1));
+        let travel = f64::from(0.3 + 0.9 * day_base(seed)) * secs;
+        let period = f64::from(SKY_CELL) * f64::from(SKY_CELLS);
+        let slide = |along: f64| (along * travel).rem_euclid(period) as f32;
         Self {
             level,
             gustiness: 0.35 + 0.4 * level,
@@ -145,6 +217,11 @@ impl Wind {
             // Plants sway about once every 1.6 seconds.
             flutter: ((secs / 1.6).fract() as f32) * TAU,
             spread: GUSTS.map(|(period, _)| TAU / (period as f32 * SPEED)),
+            drift: (slide(angle.cos()), slide(angle.sin())),
+            // From a fifth of the sky to seven tenths, each day its own.
+            cover: 0.2 + 0.5 * jitter(seed, 30),
+            sky: seed ^ 0x5EED_C10D,
+            sky_light: smooth((secs.min(86_400. - secs) / SKY_TURN).clamp(0., 1.) as f32),
         }
     }
 
@@ -233,6 +310,88 @@ impl Wind {
         let own = (jitter(seed, 5) - 0.5) * 1.4;
         self.push(along) * (self.mean() + FLUTTER * (self.flutter - 0.3 * along + own).sin())
     }
+
+    /// How much of the cloud field shows, 0 to 1: none in dead air, under a clear sky, or at
+    /// midnight while one day's field gives way to the next's.
+    pub(super) fn sky_light(&self) -> f32 {
+        if self.moving() && self.cover > 0. {
+            self.sky_light
+        } else {
+            0.
+        }
+    }
+
+    /// The clouds' shadows that reach `view` (world pixels, a rem of `rem` pixels), handed
+    /// to `put` one puff at a time. A cloud is a broad puff and one or two smaller ones off
+    /// its ends, so its shadow is lumpy, not an oval. Only the cells over the view are
+    /// visited and only puffs that fall on it are handed over, so a frame's count follows
+    /// the pane, never the vault.
+    pub(super) fn clouds(&self, view: &Rect, rem: f32, mut put: impl FnMut(Puff)) {
+        if self.sky_light() <= 0. {
+            return;
+        }
+        let mut put = |puff: Puff| {
+            if puff.reaches(view) {
+                put(puff);
+            }
+        };
+        let cell = SKY_CELL * rem;
+        let (ox, oy) = (self.drift.0 * rem, self.drift.1 * rem);
+        let reach = SKY_REACH * rem;
+        let span = |from: f32, to: f32, shift: f32| {
+            ((from - shift - reach) / cell).floor() as i32
+                ..=((to - shift + reach) / cell).floor() as i32
+        };
+        for j in span(view[1], view[3], oy) {
+            for i in span(view[0], view[2], ox) {
+                let key = sky_cell(self.sky, i.rem_euclid(SKY_CELLS), j.rem_euclid(SKY_CELLS));
+                if jitter(key, 0) >= self.cover {
+                    continue;
+                }
+                // Its middle anywhere in the middle of its cell, 13 to 24 rems long. A cloud
+                // whose shadow cannot reach the view costs no shape.
+                let x = ox + (i as f32 + 0.2 + 0.6 * jitter(key, 1)) * cell;
+                let y = oy + (j as f32 + 0.2 + 0.6 * jitter(key, 2)) * cell;
+                if x + reach <= view[0]
+                    || x - reach >= view[2]
+                    || y + reach <= view[1]
+                    || y - reach >= view[3]
+                {
+                    continue;
+                }
+                // A round body, flattened two to one as the ground is, and a smaller puff
+                // at one end or both, a little higher or lower. Laid end to end, not on top
+                // of each other: where two blurred puffs only touch, their soft edges add up
+                // to the same dimness, so the shadow is one even shade with a lumpy edge,
+                // where a stack of puffs had a dark core.
+                let r = rem * (3. + 2.5 * jitter(key, 3));
+                put(Puff {
+                    x,
+                    y,
+                    w: r,
+                    h: r * 0.5,
+                });
+                for (lane, side) in [(4, 1.), (6, -1.)] {
+                    if side < 0. && jitter(key, 8) >= 0.6 {
+                        continue;
+                    }
+                    let s = r * (0.55 + 0.25 * jitter(key, lane));
+                    put(Puff {
+                        x: x + side * (r + s * 0.8),
+                        y: y + r * 0.3 * (jitter(key, lane + 1) - 0.5),
+                        w: s,
+                        h: s * 0.5,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// The seed of one cell of a day's cloud field.
+fn sky_cell(sky: u64, i: i32, j: i32) -> u64 {
+    let cell = (u64::from(i as u32) << 32) | u64::from(j as u32);
+    (sky ^ cell.wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
 }
 
 #[cfg(test)]
@@ -398,6 +557,114 @@ mod tests {
             }),
             "the gust is the same everywhere at once"
         );
+    }
+
+    /// Every puff over `view` in a world of 16px rems.
+    fn puffs(wind: &Wind, view: Rect) -> Vec<Puff> {
+        let mut all = Vec::new();
+        wind.clouds(&view, 16., |puff| all.push(puff));
+        all
+    }
+
+    #[test]
+    fn the_same_moment_has_the_same_sky_and_dead_air_has_none() {
+        let view = [-2000., -1000., 2000., 1000.];
+        let noon = Wind::at(date(2026, 12, 23), 12. * 3600.);
+        let sky = puffs(&noon, view);
+        assert!(!sky.is_empty(), "a day has clouds");
+        assert_eq!(sky, puffs(&Wind::at(date(2026, 12, 23), 12. * 3600.), view));
+        assert_ne!(sky, puffs(&Wind::at(date(2026, 12, 24), 12. * 3600.), view));
+        assert!(
+            puffs(&Wind::still(), view).is_empty(),
+            "dead air, clear sky"
+        );
+        assert_eq!(Wind::still().sky_light(), 0.);
+        // Each day covers between a fifth and seven tenths of the field.
+        let mut day = date(2026, 1, 1);
+        for _ in 0..365 {
+            let cover = Wind::at(day, 0.).cover;
+            assert!((0.2..=0.7).contains(&cover), "{day}: {cover}");
+            day = day.tomorrow().expect("a day");
+        }
+    }
+
+    #[test]
+    fn the_clouds_slide_along_the_days_heading_and_thin_out_round_midnight() {
+        // The drift wraps at the field's period; a step across the wrap is the short way.
+        let period = SKY_CELL * SKY_CELLS as f32;
+        let unwrap = |d: f32| d - period * (d / period).round();
+        let mut day = date(2026, 3, 1);
+        for _ in 0..60 {
+            let at = |secs: f64| Wind::at(day, secs);
+            let (a, b) = (at(40_000.), at(40_010.));
+            let (dx, dy) = (unwrap(b.drift.0 - a.drift.0), unwrap(b.drift.1 - a.drift.1));
+            // Ten seconds of 0.3 to 1.2 rems a second.
+            let moved = dx.hypot(dy);
+            assert!((2.9..=12.1).contains(&moved), "{day}: {moved}");
+            // Along the day's own heading, which the gusts swing round.
+            let angle = TAU * jitter(day_seed(day), 1);
+            let along = (dx * angle.cos() + dy * angle.sin()) / moved;
+            assert!(along > 0.999, "{day}: {along}");
+            // Full by day; nothing at midnight, joined smoothly either side of it.
+            assert_eq!(at(12. * 3600.).sky_light(), 1.);
+            assert_eq!(at(0.).sky_light(), 0.);
+            assert!(at(86_400. - 1e-3).sky_light() < 1e-3);
+            assert!(at(900.).sky_light() > 0. && at(900.).sky_light() < 1.);
+            day = day.tomorrow().expect("a day");
+        }
+    }
+
+    #[test]
+    fn the_field_wraps_without_a_jump_and_a_frame_visits_only_the_cells_over_it() {
+        let view = [-700., -400., 900., 500.];
+        let rems = SKY_CELL * SKY_CELLS as f32;
+        let a = Wind {
+            drift: (13.25, -7.5),
+            ..Wind::steady(0.4)
+        };
+        let b = Wind {
+            drift: (13.25 + rems, -7.5 - rems),
+            ..a
+        };
+        let (pa, pb) = (puffs(&a, view), puffs(&b, view));
+        assert_eq!(
+            pa.len(),
+            pb.len(),
+            "a whole period later the sky is the same"
+        );
+        for (x, y) in pa.iter().zip(&pb) {
+            assert!(
+                (x.x - y.x).abs() < 0.05 && (x.y - y.y).abs() < 0.05,
+                "{x:?} {y:?}"
+            );
+        }
+        // At most three puffs a cell, over the cells a cloud could reach the view from.
+        let cells = |from: f32, to: f32| ((to - from) / 16. + 2. * SKY_REACH) / SKY_CELL + 2.;
+        let most = 3. * cells(view[0], view[2]) * cells(view[1], view[3]);
+        assert!(
+            pa.len() as f32 <= most,
+            "{} puffs, at most {most}",
+            pa.len()
+        );
+        // Each one, its blur's tail included, falls on the view: none is painted for nothing.
+        for puff in &pa {
+            let tail = 3. * puff.blur();
+            assert!(
+                puff.x + puff.w + tail > view[0]
+                    && puff.x - puff.w - tail < view[2]
+                    && puff.y + puff.h + tail > view[1]
+                    && puff.y - puff.h - tail < view[3],
+                "{puff:?}"
+            );
+            assert!(puff.h < puff.w, "lies flat on the ground: {puff:?}");
+        }
+        // And none that falls on it is missed: a much wider view, cut down to what reaches
+        // this one, is the same sky, so the cells visited and the clouds' reach are enough.
+        let wide: Vec<Puff> = puffs(&a, [-3000., -2000., 3000., 2000.])
+            .into_iter()
+            .filter(|puff| puff.reaches(&view))
+            .collect();
+        assert_eq!(pa, wide);
     }
 
     #[test]

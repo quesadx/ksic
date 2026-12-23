@@ -1452,14 +1452,41 @@ pub(super) struct PlantColors {
     pub(super) accent: Hsla,
     /// The flower heads, by [`Kind`]: rose, lily, sunflower.
     pub(super) bloom: [Hsla; 3],
+    /// The pale centre of a rose and a lily: the sunflower's yellow.
+    pub(super) centre: Hsla,
+    /// The trees' trunks: a quiet brown from the theme's red and yellow.
+    pub(super) bark: Hsla,
     /// The pane's own fill; painted under the world only when the day tints it.
     pub(super) background: Hsla,
     pub(super) day: Daylight,
 }
 
+/// `color` laid over `under` at `share`, as one opaque colour: a mark that is quieter than
+/// its colour without being see-through, so nothing behind it shows.
+fn mix_over(under: Hsla, color: Hsla, share: f32) -> Hsla {
+    let (a, b) = (gpui_kit::Rgba::from(under), gpui_kit::Rgba::from(color));
+    let mix = |a: f32, b: f32| a + (b - a) * share;
+    gpui_kit::Rgba {
+        r: mix(a.r, b.r),
+        g: mix(a.g, b.g),
+        b: mix(a.b, b.b),
+        a: 1.,
+    }
+    .into()
+}
+
 impl PlantColors {
     /// The Garden's colours from the theme's roles, in `day`'s light once graded.
     pub(super) fn of(theme: &gpui_kit::component::Theme, day: Daylight) -> Self {
+        // Bark: the theme's red and yellow mixed to its orange, taken down to a brown
+        // and set a little into the ground, so a trunk reads as wood on any theme and
+        // stays quieter than what grows.
+        let orange = mix_over(theme.colors.red, theme.colors.yellow, 0.5);
+        let brown = Hsla {
+            s: orange.s * 0.45,
+            l: orange.l * 0.55,
+            ..orange
+        };
         Self {
             green: theme.colors.success,
             gray: theme.muted_foreground,
@@ -1472,6 +1499,8 @@ impl PlantColors {
                 theme.colors.magenta_light,
                 theme.colors.yellow_light,
             ],
+            centre: theme.colors.yellow_light,
+            bark: mix_over(theme.background, brown, 0.7),
             background: theme.background,
             day,
         }
@@ -1480,6 +1509,11 @@ impl PlantColors {
     /// What the hour's shadows are painted in over this ground.
     pub(super) fn shadow(self) -> Hsla {
         self.day.shadow(self.background)
+    }
+
+    /// `color` at `share` over the ground, opaque.
+    pub(super) fn over_ground(self, color: Hsla, share: f32) -> Hsla {
+        mix_over(self.background, color, share)
     }
 
     /// The same colours as the hour lights them. The world takes the hour (beds and
@@ -1493,6 +1527,9 @@ impl PlantColors {
             border: day.grade(self.border, Role::Soil),
             accent: day.grade(self.accent, Role::Accent),
             bloom: self.bloom.map(|color| day.grade(color, Role::Foliage)),
+            centre: day.grade(self.centre, Role::Foliage),
+            // Wood is already warm: the hour in full turns it to a red stick at golden hour.
+            bark: day.grade(self.bark, Role::Foliage),
             background: day.grade(self.background, Role::Ground),
             day,
         }
@@ -2759,6 +2796,10 @@ fn paint(
     if day.is_on() {
         let pane = Bounds::from_corners(p(view[0], view[1]), p(view[2], view[3]));
         window.paint_quad(gpui_kit::fill(pane, colors.background));
+        // The clouds' shadows lie on the ground: under the beds' see-through tops, so a
+        // passing cloud dims a bed as it dims the floor, and under every tree and plant,
+        // which stay as crisp as the marks they are.
+        paint_clouds(&wind, colors, rem, &view, &p, window);
     }
 
     if let Some(arrange) = arrange {
@@ -2881,6 +2922,42 @@ fn paint(
             window.paint_path(path, colors.accent);
         }
     }
+}
+
+/// How dark a cloud's shadow is against a plant's pool: a passing dimness, not a mark.
+const CLOUD: f32 = 0.5;
+
+/// The clouds' shadows: soft shapes in the hour's shadow colour, blurred on the GPU (one
+/// instanced batch, no texture), as many as the clouds over the pane.
+fn paint_clouds(
+    wind: &Wind,
+    colors: PlantColors,
+    rem: f32,
+    view: &Rect,
+    p: &impl Fn(f32, f32) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    let light = colors.day.clouds() * wind.sky_light();
+    if light <= 0. {
+        return;
+    }
+    let color = colors.shadow().opacity(CLOUD * light);
+    wind.clouds(view, rem, |puff| {
+        window.paint_drop_shadows(
+            Bounds::from_corners(
+                p(puff.x - puff.w, puff.y - puff.h),
+                p(puff.x + puff.w, puff.y + puff.h),
+            ),
+            gpui_kit::Corners::all(px(puff.h)),
+            &[gpui_kit::BoxShadow {
+                color,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(puff.blur()),
+                spread_radius: px(0.),
+                inset: false,
+            }],
+        );
+    });
 }
 
 /// What is pointed at and what is being moved, on top of the world itself.
@@ -3201,15 +3278,26 @@ fn head_key(kind: Kind, bucket: usize) -> usize {
     kind as usize * 8 + (bucket / 4) * 2 + bucket % 2
 }
 
-/// The colour of a [`head_key`]'s batch: the kind's flower fading to the muted gray.
-fn head_color(key: usize, colors: PlantColors) -> Hsla {
+/// The two colours of a [`head_key`]'s batch, petals and centre: the kind's flower and its
+/// centre fading to the muted gray together.
+fn head_colors(key: usize, colors: PlantColors) -> (Hsla, Hsla) {
     let (kind, step, dimmed) = (key / 8, (key % 8) / 2, key % 2 == 1);
-    fade_from(
-        colors.bloom[kind],
-        step as f32 / 3.,
-        colors,
-        if dimmed { 0.35 } else { 1. },
-    )
+    let (age, alpha) = (step as f32 / 3., if dimmed { 0.35 } else { 1. });
+    let petals = fade_from(colors.bloom[kind], age, colors, alpha);
+    let pale = fade_from(colors.centre, age, colors, alpha);
+    (petals, flowers::centre_tone(Kind::ALL[kind], petals, pale))
+}
+
+/// A fill whose overlapping shapes merge: non-zero winding, and every shape the Garden
+/// batches winds the same way (clockwise on screen). The default even-odd rule cut a hole
+/// wherever two shapes of one batch crossed: a leaf over its stem, two heads side by side,
+/// a pool over a bed's strip of shade.
+pub(super) fn solid_fill() -> PathBuilder {
+    let mut path = PathBuilder::fill();
+    path.style = gpui_kit::PathStyle::Fill(gpui_kit::FillOptions {
+        fill_rule: gpui_kit::FillRule::NonZero,
+    });
+    path
 }
 
 /// A closed polygon by path commands. `PathBuilder::add_polygon` collects its points
@@ -4315,6 +4403,8 @@ mod tests {
             border: Hsla::default(),
             accent: Hsla::default(),
             bloom: [Hsla::default(); 3],
+            centre: Hsla::default(),
+            bark: Hsla::default(),
             background: Hsla::default(),
             day: Daylight::off(),
         };
@@ -4356,8 +4446,9 @@ mod tests {
     #[test]
     fn a_frame_of_plants_paints_a_bounded_number_of_paths() {
         // Every kind at every age, dimmed or not, with and without leaves or a bloom: the
-        // path count is a property of the code. 16 foliage batches of two paths, 24 heads
-        // of three, and the selected plant's five.
+        // path count is a property of the code. 16 foliage batches of one path (stems and
+        // leaves share one green), 24 heads of two (petals and centre, no lit copy), and
+        // the selected plant's three.
         let p = |x: f32, y: f32| point(px(x), px(y));
         let mut plants = Plants::new();
         for kind in Kind::ALL {
@@ -4379,7 +4470,43 @@ mod tests {
                 }
             }
         }
-        assert_eq!(plants.batches(), 2 * 16 + 3 * 24 + 5);
+        assert_eq!(plants.batches(), 16 + 2 * 24 + 3);
+    }
+
+    #[test]
+    fn only_fresh_undimmed_heads_big_enough_to_show_glow() {
+        let p = |x: f32, y: f32| point(px(x), px(y));
+        let glows = |rem: f32, bucket: usize, selected: bool| {
+            let mut plants = Plants::new();
+            plants.add(
+                &Stand {
+                    x: 10.,
+                    base: 100.,
+                    top: 60.,
+                    lean: 1.,
+                    seed: 3,
+                    kind: Kind::Rose,
+                    in_refs: 0,
+                    bucket,
+                    selected,
+                    sway: 0.,
+                },
+                rem,
+                &p,
+            );
+            plants.glows()
+        };
+        // A fresh head at the world's own size glows; one a few days old still does.
+        assert_eq!(glows(16., 0, false), 1);
+        assert_eq!(glows(16., 2 * 2, false), 1);
+        // Dimmed while another plant is pointed at, or gone gray, it does not.
+        assert_eq!(glows(16., 1, false), 0);
+        assert_eq!(glows(16., 2 * 7, false), 0);
+        assert_eq!(glows(16., 2 * 6, false), 0);
+        // The pointed plant glows in the accent, whatever its age.
+        assert_eq!(glows(16., 2 * 7, true), 1);
+        // Zoomed far out a head is a few pixels, too small for a glow to show round it.
+        assert_eq!(glows(6., 0, false), 0);
     }
 
     #[test]
@@ -4407,18 +4534,27 @@ mod tests {
             border: Hsla::default(),
             accent: Hsla::default(),
             bloom: [hue(0.), hue(0.8), hue(0.14)],
+            centre: hue(0.14),
+            bark: Hsla::default(),
             background: Hsla::default(),
             day: Daylight::off(),
         };
         for (kind, flower) in Kind::ALL.iter().zip(colors.bloom) {
-            let fresh = head_color(head_key(*kind, 0), colors);
-            let stale = head_color(head_key(*kind, 14), colors);
-            let dimmed = head_color(head_key(*kind, 1), colors);
+            let (fresh, fresh_eye) = head_colors(head_key(*kind, 0), colors);
+            let (stale, stale_eye) = head_colors(head_key(*kind, 14), colors);
+            let (dimmed, dimmed_eye) = head_colors(head_key(*kind, 1), colors);
             let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
             assert!(near(fresh.h, flower.h) && near(fresh.s, flower.s) && fresh.a == 1.);
             // A month without an edit: its own hue, the gray's saturation and lightness.
             assert!(near(stale.h, flower.h) && near(stale.s, 0.05) && near(stale.l, 0.65));
-            assert_eq!(dimmed.a, 0.35);
+            assert_eq!((dimmed.a, dimmed_eye.a), (0.35, 0.35));
+            // The centre fades with the petals and stays apart from them, fresh or gray.
+            for (petals, eye) in [(fresh, fresh_eye), (stale, stale_eye)] {
+                assert!(
+                    (eye.l - petals.l).abs() > 0.1,
+                    "{kind:?}: {eye:?} in {petals:?}"
+                );
+            }
         }
     }
 
@@ -4437,8 +4573,8 @@ mod tests {
                     )
                     .graded();
                     for kind in Kind::ALL {
-                        let fresh = head_color(head_key(kind, 0), colors);
-                        let stale = head_color(head_key(kind, 14), colors);
+                        let (fresh, _) = head_colors(head_key(kind, 0), colors);
+                        let (stale, _) = head_colors(head_key(kind, 14), colors);
                         // A month on, a head is the gray: paler and a different lightness.
                         // At golden hour the hour tints the gray itself, so the gap is
                         // narrowest there; it never closes below a seventh of the scale.

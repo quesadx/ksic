@@ -8,7 +8,9 @@
 //! brightness (times the hour's glow): the hour changes hue, never contrast. The
 //! grade multiplies, so it works on any theme, and a chromatic mark turns teal or
 //! olive where a blend would have gone gray. The pane's own fill takes only a touch
-//! of the hour; the mood lives on the world.
+//! of the hour; the mood lives on the world. The hour also sets how strongly a fresh
+//! flower glows (most in the dark) and how much of a passing cloud's shadow shows (none
+//! without the sun).
 
 use gpui_kit::{Hsla, Rgba};
 
@@ -57,6 +59,10 @@ struct Key {
     shadow_dx: f32,
     shadow_len: f32,
     shadow_alpha: f32,
+    /// How strongly a fresh flower glows: a touch by day, most in the dark, like a lantern.
+    bloom: f32,
+    /// How much of a cloud's shadow shows: none without the sun.
+    clouds: f32,
 }
 
 /// Midnight: the moon is high, so shadows are short and centred, and the lean that
@@ -69,6 +75,8 @@ const NIGHT: Key = Key {
     shadow_dx: 0.,
     shadow_len: 0.35,
     shadow_alpha: 0.24,
+    bloom: 0.4,
+    clouds: 0.,
 };
 /// Night holds until the first light, so 3:00 is still night and not half dawn.
 const SMALL_HOURS: Key = Key {
@@ -85,6 +93,8 @@ const DAWN: Key = Key {
     shadow_dx: -1.,
     shadow_len: 1.,
     shadow_alpha: 0.3,
+    bloom: 0.3,
+    clouds: 0.6,
 };
 const MORNING: Key = Key {
     hour: 8.5,
@@ -94,6 +104,8 @@ const MORNING: Key = Key {
     shadow_dx: -0.5,
     shadow_len: 0.6,
     shadow_alpha: 0.26,
+    bloom: 0.22,
+    clouds: 0.9,
 };
 /// Plain daylight: no filter, so the theme shows as designed.
 const DAY: Key = Key {
@@ -104,6 +116,8 @@ const DAY: Key = Key {
     shadow_dx: 0.,
     shadow_len: 0.55,
     shadow_alpha: 0.26,
+    bloom: 0.2,
+    clouds: 1.,
 };
 const AFTERNOON: Key = Key {
     hour: 15.5,
@@ -113,6 +127,8 @@ const AFTERNOON: Key = Key {
     shadow_dx: 0.5,
     shadow_len: 0.6,
     shadow_alpha: 0.26,
+    bloom: 0.22,
+    clouds: 1.,
 };
 const GOLDEN: Key = Key {
     hour: 18.,
@@ -122,6 +138,8 @@ const GOLDEN: Key = Key {
     shadow_dx: 1.,
     shadow_len: 1.,
     shadow_alpha: 0.34,
+    bloom: 0.32,
+    clouds: 0.75,
 };
 const DUSK: Key = Key {
     hour: 20.,
@@ -131,6 +149,8 @@ const DUSK: Key = Key {
     shadow_dx: 0.8,
     shadow_len: 0.8,
     shadow_alpha: 0.28,
+    bloom: 0.36,
+    clouds: 0.3,
 };
 const LATE: Key = Key {
     hour: 21.5,
@@ -163,8 +183,14 @@ pub(super) struct Daylight {
     shadow_dx: f32,
     shadow_len: f32,
     shadow_alpha: f32,
+    bloom: f32,
+    clouds: f32,
     on: bool,
 }
+
+/// How much light a shadow leaves on what it falls on, before its alpha: a shadow is the
+/// ground itself, this much as bright, so it darkens a dark theme and a light one alike.
+const SHADE: f32 = 0.3;
 
 /// How bright a colour looks: green counts most, blue least.
 fn luma(rgb: Rgba) -> f32 {
@@ -181,6 +207,8 @@ impl Daylight {
             shadow_dx: 0.,
             shadow_len: 0.,
             shadow_alpha: 0.,
+            bloom: 0.,
+            clouds: 0.,
             on: false,
         }
     }
@@ -210,12 +238,24 @@ impl Daylight {
             shadow_dx: mix(a.shadow_dx, b.shadow_dx),
             shadow_len: mix(a.shadow_len, b.shadow_len),
             shadow_alpha: mix(a.shadow_alpha, b.shadow_alpha) * k,
+            bloom: mix(a.bloom, b.bloom) * k,
+            clouds: mix(a.clouds, b.clouds) * k,
             on: true,
         }
     }
 
     pub(super) fn is_on(&self) -> bool {
         self.on
+    }
+
+    /// How strongly a fresh flower glows now, 0 to 1: nothing with the light off.
+    pub(super) fn bloom(&self) -> f32 {
+        self.bloom
+    }
+
+    /// How much of a cloud's shadow shows now, 0 to 1: nothing at night or with the light off.
+    pub(super) fn clouds(&self) -> f32 {
+        self.clouds
     }
 
     /// The filter for a mark of brightness `y`: shade below the middle, light above.
@@ -263,18 +303,23 @@ impl Daylight {
         .into()
     }
 
-    /// Shadow colour over `ground`: the hour's shade tone, darkened, so golden shadows
-    /// are deep red and night shadows navy, never flat black. On a bright ground the
-    /// shadow is paler and fainter, so a light theme keeps its pastel mood.
+    /// Shadow colour over `ground`: the ground itself at [`SHADE`] of its light, tinted by
+    /// the hour's shade tone, so a shadow is darker than what it falls on at every hour and
+    /// on any theme (red-brown at golden hour, navy at night, never flat black, and never a
+    /// pale pool on a dark ground). A bright ground takes a fainter one, so a light theme
+    /// keeps its pastel mood.
     pub(super) fn shadow(&self, ground: Hsla) -> Hsla {
-        let y = luma(Rgba::from(ground));
-        let depth = 0.3 + 0.25 * y;
+        let rgb = Rgba::from(ground);
+        let y = luma(rgb);
+        // The tone's hue at full strength: the shade keeps the ground's light, not the tone's.
         let [r, g, b] = self.tones[0];
+        let peak = r.max(g).max(b).max(1e-3);
+        let shade = |own: f32, tone: f32| own * tone / peak * SHADE;
         Rgba {
-            r: r * depth,
-            g: g * depth,
-            b: b * depth,
-            a: self.shadow_alpha * (1. - 0.4 * y),
+            r: shade(rgb.r, r),
+            g: shade(rgb.g, g),
+            b: shade(rgb.b, b),
+            a: (self.shadow_alpha * (1.25 - 0.6 * y)).clamp(0., 1.),
         }
         .into()
     }
@@ -443,7 +488,14 @@ mod tests {
         // between keys does and which reads as the light "catching".
         let at = |minutes: u16| Daylight::at(minutes % 1440, 100);
         let sample = |day: Daylight| {
-            let mut v = vec![day.strength, day.glow, day.shadow_dx, day.shadow_alpha];
+            let mut v = vec![
+                day.strength,
+                day.glow,
+                day.shadow_dx,
+                day.shadow_alpha,
+                day.bloom,
+                day.clouds,
+            ];
             v.extend(day.tones.iter().flatten());
             v
         };
@@ -532,5 +584,73 @@ mod tests {
         );
         assert!(red.r > red.g * 2. && red.r > red.b * 2., "{red:?}");
         assert!(navy.b > navy.r * 2. && navy.b > navy.g, "{navy:?}");
+    }
+
+    /// `top` laid over `under` at its own alpha, as the GPU blends.
+    fn composite(top: Hsla, under: Rgba) -> Rgba {
+        let top_rgb = Rgba::from(top);
+        let a = top.a;
+        Rgba {
+            r: under.r * (1. - a) + top_rgb.r * a,
+            g: under.g * (1. - a) + top_rgb.g * a,
+            b: under.b * (1. - a) + top_rgb.b * a,
+            a: 1.,
+        }
+    }
+
+    #[test]
+    fn a_shadow_darkens_what_it_falls_on_at_every_hour_on_either_theme() {
+        // The pools were the hour's tone at 30% brightness, which is lighter than a dark
+        // theme's ground: gray puddles, not shadows. Now a shadow takes light away from the
+        // ground and from a bed's top (a quarter of the hairline over the ground), dark or
+        // light, every half hour, and never punches a black hole.
+        let themes = [
+            (hsla(0.62, 0.12, 0.16, 1.), hsla(0.62, 0.1, 0.27, 1.)),
+            (hsla(0.62, 0.05, 0.99, 1.), hsla(0.62, 0.1, 0.86, 1.)),
+        ];
+        for minutes in (0..1440).step_by(30) {
+            let day = Daylight::at(minutes, 100);
+            for (ground, hairline) in themes {
+                let ground = day.grade(ground, Role::Ground);
+                let shadow = day.shadow(ground);
+                let bed_top =
+                    composite(day.grade(hairline, Role::Soil).opacity(0.25), ground.into());
+                for surface in [Rgba::from(ground), bed_top] {
+                    let (before, after) = (luma(surface), luma(composite(shadow, surface)));
+                    assert!(
+                        after < before * 0.96,
+                        "{minutes}: {after} is not darker than {before}"
+                    );
+                    assert!(
+                        after > before * 0.55,
+                        "{minutes}: a hole, {after} of {before}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flowers_glow_most_in_the_dark_and_clouds_need_the_sun() {
+        let at = |hour: u16| Daylight::at(hour * 60, 100);
+        assert!(at(12).bloom() > 0., "a touch of bloom by day");
+        assert!(at(23).bloom() > at(12).bloom() * 1.8, "a lantern at night");
+        assert!(at(20).bloom() > at(12).bloom());
+        assert!(at(12).clouds() > 0.9, "full clouds at noon");
+        for hour in [0, 1, 3, 22, 23] {
+            assert_eq!(
+                at(hour).clouds(),
+                0.,
+                "no cloud shadows without the sun at {hour}:00"
+            );
+        }
+        // Switched off, or at no strength, there is no light to bloom or to shade.
+        for day in [Daylight::off(), Daylight::at(12 * 60, 0)] {
+            assert_eq!((day.bloom(), day.clouds()), (0., 0.));
+        }
+        // The strength scales both, as it scales the shadows.
+        let half = Daylight::at(12 * 60, 50);
+        assert!((half.clouds() - at(12).clouds() / 2.).abs() < 1e-4);
+        assert!((half.bloom() - at(12).bloom() / 2.).abs() < 1e-4);
     }
 }

@@ -1,17 +1,23 @@
 //! The marks the Garden paints: trees, soil, shadows and plants, each batched into a few
 //! paths so the paint-call count is a property of the code, not of the vault.
 //!
+//! Every mark is a flat fill, as the rest of the app is: no lit copies, no stacked rings.
+//! The one soft thing is light, which GPUI draws as a blurred shape in a single instanced
+//! pass: the bloom behind a fresh flower's head here, the clouds' shadows in
+//! [`clouds`](super::wind::Wind::clouds).
+//!
 //! The world and the Legend's pictures both stamp these pieces, so a picture in the key
 //! is the mark itself, never a drawing of it that could drift.
 
-use super::flowers::{self, HeadPaths, lit_leaf_tone, paint_head};
+use super::flowers::{self, HeadPaths, centre_tone, paint_head};
 use super::wind;
 use super::*;
+use gpui_kit::{BoxShadow, Corners};
 
 /// A slightly lumpy ellipse of `n` corners, at most 10: a canopy is not compass-drawn.
-/// An array and `polygon`, not a Vec and `add_polygon`: daylight paints up to four blobs
-/// per plant per frame, and a plant's pool is a few pixels across, so it gets fewer
-/// corners than a canopy.
+/// An array and `polygon`, not a Vec and `add_polygon`: daylight paints a pool under every
+/// plant every frame, and a plant's pool is a few pixels across, so it gets fewer corners
+/// than a canopy.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn blob(
     path: &mut PathBuilder,
@@ -32,18 +38,16 @@ pub(super) fn blob(
     polygon(path, &ring[..n]);
 }
 
-/// Shadows on the ground: beds and plants share two paths, a faint wide halo under a
-/// firmer core.
+/// Shadows on the ground: the beds' strips and the plants' pools share one flat path, in
+/// the hour's shadow colour.
 pub(super) struct Shadows {
-    halo: PathBuilder,
-    core: PathBuilder,
+    pools: PathBuilder,
 }
 
 impl Shadows {
     pub(super) fn new() -> Self {
         Self {
-            halo: PathBuilder::fill(),
-            core: PathBuilder::fill(),
+            pools: solid_fill(),
         }
     }
 
@@ -61,24 +65,14 @@ impl Shadows {
         let (sx, sy) = day.shadow_offset((stand.base - stand.top) * 0.8);
         let (x, foot) = (stand.x + sx, stand.base + sy);
         blob(
-            &mut self.halo,
+            &mut self.pools,
             p,
             x,
             foot,
-            rem * 0.5,
-            rem * 0.2,
+            rem * 0.36,
+            rem * 0.14,
             stand.seed,
             8,
-        );
-        blob(
-            &mut self.core,
-            p,
-            x,
-            foot,
-            rem * 0.3,
-            rem * 0.11,
-            stand.seed,
-            6,
         );
     }
 
@@ -86,35 +80,32 @@ impl Shadows {
         if !colors.day.is_on() {
             return;
         }
-        let core = colors.shadow();
-        for (path, color) in [(self.halo, core.opacity(0.5)), (self.core, core)] {
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
+        if let Ok(path) = self.pools.build() {
+            window.paint_path(path, colors.shadow());
         }
     }
 }
 
-/// The wood between the beds: shadows, trunks, canopies and pines, with the sunlit part
-/// of each in one more batch.
+/// The wood between the beds: shadows, trunks, canopies and pines, one flat fill each.
 pub(super) struct Wood {
-    halos: PathBuilder,
     shadows: PathBuilder,
     trunks: PathBuilder,
     canopies: PathBuilder,
     pines: PathBuilder,
-    sunlit: PathBuilder,
 }
+
+/// How much of the green a canopy and a pine take over the ground: quieter than a plant.
+/// Mixed in, not painted translucent, so a trunk never shows through its crown.
+const CANOPY: f32 = 0.45;
+const PINE: f32 = 0.58;
 
 impl Wood {
     pub(super) fn new() -> Self {
         Self {
-            halos: PathBuilder::fill(),
-            shadows: PathBuilder::fill(),
-            trunks: PathBuilder::fill(),
-            canopies: PathBuilder::fill(),
-            pines: PathBuilder::fill(),
-            sunlit: PathBuilder::fill(),
+            shadows: solid_fill(),
+            trunks: solid_fill(),
+            canopies: solid_fill(),
+            pines: solid_fill(),
         }
     }
 
@@ -138,23 +129,11 @@ impl Wood {
             p,
             x + r * 0.2 + sx,
             y + sy,
-            r * 0.9,
-            r * 0.32,
+            r,
+            r * 0.36,
             seed,
             10,
         );
-        if day.is_on() {
-            blob(
-                &mut self.halos,
-                p,
-                x + r * 0.2 + sx,
-                y + sy,
-                r * 1.25,
-                r * 0.5,
-                seed,
-                10,
-            );
-        }
         let trunk = rem * 0.07;
         // The trunk bends a little under its canopy, so the two stay joined.
         let head = lean * r * 0.08;
@@ -179,21 +158,11 @@ impl Wood {
                 seed,
                 10,
             );
-            blob(
-                &mut self.sunlit,
-                p,
-                x - r * 0.3 + swing,
-                y - r * 2.0,
-                r * 0.45,
-                r * 0.35,
-                seed ^ 1,
-                10,
-            );
             return;
         }
         // A toy pine: three chubby tiers in one outline (so the tiers never double
-        // the fill) whose skirts sag a little, with the round tree's patch of
-        // light as a lit left half. Each tier is `(height of its base, half width)`.
+        // the fill) whose skirts sag a little. Each tier is `(height of its base, half
+        // width)`.
         const TIERS: [(f32, f32); 3] = [(1.85, 0.55), (1.15, 0.85), (0.45, 1.1)];
         let sag = r * 0.12;
         // A point `dx` off the axis at `up` radii high and `down` lower, moved by the wind
@@ -219,37 +188,19 @@ impl Wood {
             pines.curve_to(at(-r * half, *up, 0.), at(-r * half * 0.75, *up, sag));
         }
         pines.close();
-        // The lit half of each tier: the left, from the axis out. Below the top tier
-        // it starts at the shoulder, where the tier above ends.
-        let sunlit = &mut self.sunlit;
-        let mut top = 2.6;
-        for (k, (up, half)) in TIERS.iter().enumerate() {
-            let shoulder = if k == 0 { 0. } else { TIERS[k - 1].1 * 0.5 };
-            sunlit.move_to(at(-r * shoulder, top, 0.));
-            sunlit.line_to(at(-r * half, *up, 0.));
-            sunlit.line_to(at(0., *up, 0.));
-            if k > 0 {
-                sunlit.line_to(at(0., top, 0.));
-            }
-            sunlit.close();
-            top = *up;
-        }
     }
 
     pub(super) fn paint(self, colors: PlantColors, window: &mut Window) {
-        let shadow = colors.shadow();
-        let tree_shadow = if colors.day.is_on() {
-            shadow
+        let shadow = if colors.day.is_on() {
+            colors.shadow()
         } else {
             colors.border.opacity(0.35)
         };
         for (path, color) in [
-            (self.halos, shadow.opacity(0.5)),
-            (self.shadows, tree_shadow),
-            (self.trunks, colors.border),
-            (self.canopies, colors.green.opacity(0.4)),
-            (self.pines, colors.green.opacity(0.5)),
-            (self.sunlit, colors.green.opacity(0.35)),
+            (self.shadows, shadow),
+            (self.trunks, colors.bark),
+            (self.canopies, colors.over_ground(colors.green, CANOPY)),
+            (self.pines, colors.over_ground(colors.green, PINE)),
         ] {
             if let Ok(path) = path.build() {
                 window.paint_path(path, color);
@@ -319,20 +270,19 @@ impl Soil {
             // A strip along the slab's two front edges, so it never lies under the
             // slab's see-through faces. It leans away from the sun.
             let (sx, sy) = day.shadow_offset(rem * 2.);
-            for (reach, path) in [(1.8, &mut shadows.halo), (1., &mut shadows.core)] {
-                let (ox, oy) = (sx * reach, sy * reach + rem * 0.2 * reach);
-                polygon(
-                    path,
-                    &[
-                        p(left.0, left.1 + skirt),
-                        p(bottom.0, bottom.1 + skirt),
-                        p(right.0, right.1 + skirt),
-                        p(right.0 + ox, right.1 + skirt + oy),
-                        p(bottom.0 + ox, bottom.1 + skirt + oy),
-                        p(left.0 + ox, left.1 + skirt + oy),
-                    ],
-                );
-            }
+            let reach = 1.3;
+            let (ox, oy) = (sx * reach, sy * reach + rem * 0.2 * reach);
+            polygon(
+                &mut shadows.pools,
+                &[
+                    p(left.0, left.1 + skirt),
+                    p(bottom.0, bottom.1 + skirt),
+                    p(right.0, right.1 + skirt),
+                    p(right.0 + ox, right.1 + skirt + oy),
+                    p(bottom.0 + ox, bottom.1 + skirt + oy),
+                    p(left.0 + ox, left.1 + skirt + oy),
+                ],
+            );
         }
         self.outlines.move_to(p(top.0, top.1));
         for corner in [right, bottom, left, top] {
@@ -393,40 +343,35 @@ pub(super) struct Stand {
     pub(super) sway: f32,
 }
 
-/// What grows green on a plant, in two batches: stems and the leaves in the shade (one
-/// colour), and the leaves that stand on the lit side.
-struct Foliage {
-    green: PathBuilder,
-    lit: PathBuilder,
+/// A head that blooms: the centre of its light and the head's radius on screen, the
+/// batch whose colour it takes (`None` for the selected plant's accent), and how much
+/// of the hour's bloom it gets (less as the note goes stale).
+struct Glow {
+    at: Point<Pixels>,
+    r: f32,
+    key: Option<usize>,
+    strength: f32,
 }
 
-impl Foliage {
-    fn new() -> Self {
-        Self {
-            green: PathBuilder::fill(),
-            lit: PathBuilder::fill(),
-        }
-    }
-
-    fn paint(self, color: Hsla, window: &mut Window) {
-        for (path, color) in [(self.green, color), (self.lit, lit_leaf_tone(color))] {
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        }
-    }
-}
+/// Below this share of the bloom a head does not glow at all: a stale note's is too faint
+/// to see and would cost a shape for nothing.
+const FAINTEST_GLOW: f32 = 0.2;
 
 /// The plants of a frame, batched by quantized age (x dimmed), so the paint-call count
-/// is a property of the code, not of the vault size: at most 16 foliage batches of
-/// two, and 24 heads (three kinds by four steps of age, dimmed or not) of three, plus
-/// the selected plant's five. The selected plant is kept apart and painted last, in the
-/// accent.
+/// is a property of the code, not of the vault size: at most 16 foliage batches (stems
+/// and leaves in one green) and 24 heads (three kinds by four steps of age, dimmed or
+/// not) of two, plus the selected plant's three. The selected plant is kept apart and
+/// painted last, in the accent. The bloom is one blurred shape per glowing head, all in
+/// one instanced batch, and only heads that are fresh, undimmed and big enough to show
+/// glow.
 pub(super) struct Plants {
-    foliage: BTreeMap<usize, Foliage>,
+    foliage: BTreeMap<usize, PathBuilder>,
     heads: BTreeMap<usize, HeadPaths>,
-    selected: Foliage,
+    selected: PathBuilder,
     selected_head: HeadPaths,
+    /// The selected plant's kind, which picks its centre.
+    selected_kind: Option<Kind>,
+    glows: Vec<Glow>,
 }
 
 /// A stem's half width at its foot and at its tip, in rem: it scales with the world,
@@ -438,8 +383,10 @@ impl Plants {
         Self {
             foliage: BTreeMap::new(),
             heads: BTreeMap::new(),
-            selected: Foliage::new(),
+            selected: solid_fill(),
             selected_head: HeadPaths::new(),
+            selected_kind: None,
+            glows: Vec::new(),
         }
     }
 
@@ -460,14 +407,14 @@ impl Plants {
         let foliage = if selected {
             &mut self.selected
         } else {
-            self.foliage.entry(bucket).or_insert_with(Foliage::new)
+            self.foliage.entry(bucket).or_insert_with(solid_fill)
         };
         let height = base - top;
         // The wind bends the tip sideways, and the tip sinks as the stem arcs.
         let push = sway * height * wind::BEND;
         let bend = (push, push * push / (2. * height.max(1.)));
         flowers::stem(
-            &mut foliage.green,
+            foliage,
             (x, base),
             top,
             lean,
@@ -487,7 +434,7 @@ impl Plants {
             let t = (leaf + 1) as f32 / (leaf_count + 1) as f32;
             // Follow the stem's bent curve so leaves sit on it, not beside it.
             let attach = flowers::stem_point((x, base), top, lean, bend, t);
-            // Alternating sides up the stem; the left ones catch the light.
+            // Alternating sides up the stem.
             let side = if leaf % 2 == 0 { 1. } else { -1. };
             // Leaves alternate sides, so one may reach past the next attachment.
             let spacing = height / (leaf_count + 1) as f32;
@@ -495,47 +442,72 @@ impl Plants {
                 * (0.85 + jitter(seed, leaf as u32 + 9) * 0.2)
                 * long;
             let width = (length * 0.22).clamp(rem * 0.07, rem * 0.14) * broad;
-            let path = if side < 0. {
-                &mut foliage.lit
-            } else {
-                &mut foliage.green
-            };
-            flowers::leaf(path, attach, side, (length, width), rise, p);
+            flowers::leaf(foliage, attach, side, (length, width), rise, p);
         }
         // The head sits on the stem's tip: a bud, which three references open to half
         // as big again. The selected plant's is part of it, in the accent.
         let radius =
             (height * 0.14).clamp(rem * 0.36, rem * 0.46) * if in_refs >= 3 { 1.45 } else { 1. };
+        let at = (x + lean + bend.0, top + bend.1 - radius * 0.55);
+        let key = head_key(kind, bucket);
         let head = if selected {
+            self.selected_kind = Some(kind);
             &mut self.selected_head
         } else {
-            self.heads
-                .entry(head_key(kind, bucket))
-                .or_insert_with(HeadPaths::new)
+            self.heads.entry(key).or_insert_with(HeadPaths::new)
         };
-        paint_head(
-            head,
-            kind,
-            (x + lean + bend.0, top + bend.1 - radius * 0.55),
-            radius,
-            p,
-        );
+        paint_head(head, kind, at, radius, p);
+        // A fresh head glows, less as it goes stale; a dimmed one does not, nor one too
+        // small to show a glow round it.
+        let strength = if selected {
+            1.
+        } else if bucket % 2 == 1 {
+            0.
+        } else {
+            1. - (bucket / 2) as f32 / 7.
+        };
+        if radius >= flowers::RICH && strength >= FAINTEST_GLOW {
+            self.glows.push(Glow {
+                at: p(at.0, at.1),
+                r: radius,
+                key: (!selected).then_some(key),
+                strength,
+            });
+        }
     }
 
     pub(super) fn paint(self, colors: PlantColors, selected: bool, window: &mut Window) {
         for (bucket, foliage) in self.foliage {
-            foliage.paint(bucket_color(bucket, colors), window);
+            if let Ok(path) = foliage.build() {
+                window.paint_path(path, bucket_color(bucket, colors));
+            }
+        }
+        // The bloom lies under every head and over the foliage, so a head stays crisp in
+        // its own light.
+        let bloom = colors.day.bloom();
+        if bloom > 0. {
+            for glow in &self.glows {
+                let color = glow
+                    .key
+                    .map_or(colors.accent, |key| head_colors(key, colors).0);
+                paint_glow(glow, color.opacity(bloom * glow.strength), window);
+            }
         }
         for (key, head) in self.heads {
-            for (path, color) in head.tones(head_color(key, colors)) {
+            let (petals, eye) = head_colors(key, colors);
+            for (path, color) in head.tones(petals, eye) {
                 if let Ok(path) = path.build() {
                     window.paint_path(path, color);
                 }
             }
         }
         if selected {
-            self.selected.paint(colors.accent, window);
-            for (path, color) in self.selected_head.tones(colors.accent) {
+            if let Ok(path) = self.selected.build() {
+                window.paint_path(path, colors.accent);
+            }
+            let kind = self.selected_kind.unwrap_or(Kind::Rose);
+            let eye = centre_tone(kind, colors.accent, colors.centre);
+            for (path, color) in self.selected_head.tones(colors.accent, eye) {
                 if let Ok(path) = path.build() {
                     window.paint_path(path, color);
                 }
@@ -546,6 +518,30 @@ impl Plants {
     /// How many paths a frame of these plants paints, for the bound the tests pin.
     #[cfg(test)]
     pub(super) fn batches(&self) -> usize {
-        2 * self.foliage.len() + 3 * self.heads.len() + 5
+        self.foliage.len() + 2 * self.heads.len() + 3
     }
+
+    /// How many heads glow this frame.
+    #[cfg(test)]
+    pub(super) fn glows(&self) -> usize {
+        self.glows.len()
+    }
+}
+
+/// One head's bloom: a soft disc a little smaller than the head, blurred out to about two
+/// and a half radii, so the light hugs the flower and fades before the next one.
+fn paint_glow(glow: &Glow, color: Hsla, window: &mut Window) {
+    let halo = px(glow.r * 0.85);
+    let corner = point(halo, halo);
+    window.paint_drop_shadows(
+        Bounds::from_corners(glow.at - corner, glow.at + corner),
+        Corners::all(halo),
+        &[BoxShadow {
+            color,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(glow.r * 0.9),
+            spread_radius: px(0.),
+            inset: false,
+        }],
+    );
 }
