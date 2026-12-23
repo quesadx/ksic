@@ -2,9 +2,9 @@
 id: M61-017
 title: Large notes: stop building 14 MB of per-row vectors every frame
 phase: M61
-status: todo
+status: doing
 depends_on: [M61-009]
-branch: ""
+branch: task/M61-017-large-note-dense-channels
 ---
 
 ## Goal
