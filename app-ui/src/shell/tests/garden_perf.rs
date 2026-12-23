@@ -213,6 +213,12 @@ fn garden_scale_cost(cx: &mut TestAppContext) {
     let index = state.path().join("index.db");
     let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
     cx.run_until_parked();
+    // Noon, so every run paints the same light (shadows, bloom and clouds) whatever the clock.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.garden_time = app_runtime::GardenTime::At(12 * 60);
+        });
+    });
     let rss_shell = rss_anon_kib();
     // Build the index first, so the rows below are the Garden's and not the index's.
     cx.update_window(handle, |_, window, cx| {
