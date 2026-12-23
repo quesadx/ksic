@@ -90,6 +90,12 @@ Then, in this order:
 4. [M60-001](tasks/M60-001-windows-build.md) — Windows build.
 5. [M60-002](tasks/M60-002-macos-build.md) — macOS build.
 
+UI consistency (the user, 2026-12-23): [M66-001](tasks/M66-001-ui-consistency-pass.md) **done**, a walk of every
+surface under Xephyr: a stale word count on drawing tabs, plurals, the theme guide's wrapped keys, even menu gaps, a View
+menu in the rail's order with Garden, About under Help, 14px Legend buttons, aligned all-day titles and a tab menu that
+read the previous tab. Follow-up [M66-002](tasks/M66-002-editor-square-corners.md) (the Live editor's rounded tables,
+code and callouts; a vendored-crate patch, needs the user's sign-off first).
+
 Calendar ([M63-001](tasks/M63-001-calendar-polish.md) done: end dates, date jump, double-click to add, icons for repeats, bands for spans): follow-ups [M63-002](tasks/M63-002-repeat-end-and-interval.md) (repeat end and interval) and [M63-003](tasks/M63-003-week-time-grid.md) (time-grid Week view), not scheduled.
 
 Code blocks that run (Python first, Jupyter-like, behind a per-vault trust), not scheduled until the user signs off

@@ -2,7 +2,7 @@
 id: M66-001
 title: Whole-app UI consistency pass
 phase: M66
-status: doing
+status: done
 depends_on: []
 branch: task/M66-001-ui-consistency-pass
 ---
@@ -48,10 +48,10 @@ Out (filed as follow-ups):
 
 ## Acceptance criteria
 
-- [ ] Each finding above is fixed, with a test where behaviour or copy changed.
-- [ ] DESIGN.md describes the changed anatomy (menus, Legend bar, item-row alignment).
-- [ ] UI evidence under Xephyr, before and after.
-- [ ] `./scripts/check.sh` passes; start, idle memory and CPU are not touched (no startup,
+- [x] Each finding above is fixed, with a test where behaviour or copy changed.
+- [x] DESIGN.md describes the changed anatomy (menus, Legend bar, item-row alignment).
+- [x] UI evidence under Xephyr, before and after.
+- [x] `./scripts/check.sh` passes; start, idle memory and CPU are not touched (no startup,
       timer, thread or cache change).
 
 ## Verification
@@ -67,5 +67,45 @@ scripts/ui.sh up / shot (1600x1000 and 800x560, dark and light)
 - 2026-12-23 agent: started; walked every surface under Xephyr (1600x1000 and 800x560, dark
   and light) and grepped for token, motion and copy violations (none in code: colours, radii,
   durations and glyphs are clean). Findings listed in Scope.
+- 2026-12-23 agent: fixes, each with a test that fails without it where it is behaviour:
+  - `status_bar.rs`: the word cell only while a note is in front
+    (`a_drawing_in_front_shows_no_word_count_from_the_note_behind_it`).
+  - `format::count_label` adds `es` after s/x/z/ch/sh (`3 matches`); Home's tail uses it
+    (`1 more event`) (`counts_take_the_plural_their_noun_needs`).
+  - `themes.rs`: key column `X10` -> `X12` and no wrap; the note's accessible name is its
+    text. Test: every key fits one 24px row (39px high before the fix).
+  - `scale::MENU_SETTINGS` 5.5 -> 4.75 rem. Measured label gaps File-View-Settings-Help:
+    26/28/39px before, 26/28/27px after.
+  - View menu: Home, Notes, Calendar, Garden (new row, checked as the rail lights them;
+    Notes now uses `notes_selected`, so a drawing checks it like the rail), the display
+    toggles, the panels, the theme, the window (Full screen joins zoom), the editor font.
+    About ksic moved from Settings to Help under a separator. Tests: the menu row lists and
+    `view_menu_checks_the_showing_pane...` now also opens the Garden from View.
+  - Garden Legend bar: `small` ghost buttons and 12px cell insets, as the drawing's zoom
+    bar; the welcome miniature's bar follows (14px).
+  - `item_row`: `marker_slot` keeps a 40px time column (`scale::TIME_SLOT`) on every row of
+    a list with times; Home Today and the Day panel set it
+    (`day_panel_titles_start_on_one_line_beside_times`; 32px was too narrow for the test
+    font's `09:00`, 36px).
+  - `tabs.rs`: the strip's context menu reads Save/Reading view state from the shell when it
+    opens (`the_tab_menu_describes_the_tab_it_was_opened_on`: Save was disabled before).
+- 2026-12-23 agent: `cargo nextest run -p app-ui`: 580 passed. `nix develop -c
+  ./scripts/check.sh`: all checks passed (binary 57.46 MB, budget 58.5). Xephyr after shots
+  (1600x1000, dark): Home and Day panel titles aligned, View/Settings/Help menus, the theme
+  guide's table on one line per key, the Legend bar at 14px, `3 matches`, a drawing tab's
+  status bar reads `149 notes`, the tab menu offers Save on a note right-clicked from the
+  Garden. Not re-measured with `scripts/perf.sh`: nothing touches startup, a timer, a thread
+  or a cache, and the perf vault has no calendar, so the new time slot never renders on the
+  measured first frame.
+- 2026-12-23 agent: `graphify update .` (code graph current). The doc pass (`/graphify .
+  --update`) was not run: the manifest has no doc stamps, so it would re-extract all 349
+  documents and 70 images, a full semantic rebuild out of proportion to this task.
 
 ## Result
+
+Done. Eight inconsistencies fixed in `app-ui` with new and extended tests; DESIGN.md
+records the View/Help menu order and even cells, the Legend bar's buttons, the status bar's
+word cell and `TIME_SLOT` item-row alignment. Code tokens, radii, motion and glyphs were
+already clean. Follow-up: [M66-002](M66-002-editor-square-corners.md), the Live editor's
+rounded tables, code blocks and callouts (vendored `zorite-editor`; needs a decision record
+and the user's sign-off). Kit context menus keep 26px rows (the kit offers 20 or 26).
