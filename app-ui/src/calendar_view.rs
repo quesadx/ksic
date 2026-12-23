@@ -102,6 +102,12 @@ impl CalendarItem {
         self.last > self.start
     }
 
+    /// Whether a list of `day` shows this item with a time: it starts that day and is
+    /// not all-day. Its later days carry no time.
+    pub(crate) fn starts_timed_on(&self, day: Date) -> bool {
+        self.start == day && self.time.is_some()
+    }
+
     /// Whether the item survives the calendar's category filter.
     pub(crate) fn has_category(&self, category: Option<&str>) -> bool {
         category.is_none_or(|category| {

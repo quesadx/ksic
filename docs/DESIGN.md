@@ -113,6 +113,7 @@ so zoom scales the whole app.
 - `BAR` 32px: top bar, rail width and cells, tab strip, calendar header.
 - `ICON` 14px beside control text, `ICON_SM` 12px beside metadata.
 - `MARK` 4px: accent squares, the unsaved dot and the notice time bar.
+- `TIME_SLOT` 40px: an item list's time column, kept on every row of a list that has times.
 - Hairlines are one physical pixel, never a rem.
 - Panel measures stay on the same rhythm: sidebar 248px (160-480), menus 240px, dialogs
   512px, palette 600px, toast 320px, readable column 512px (75 characters at 14px).
@@ -128,7 +129,14 @@ so zoom scales the whole app.
   folds it back behind the trigger; running a row or clicking elsewhere only closes the open menu. File carries the create
   actions (note, folder, from template, daily note), the note
   actions, then Go to note, Search notes, Find in note and Command palette, so every
-  keyboard entry point also has a pointer path. Help carries Show welcome guide and Create a theme. The strip is an overlay, so the vault name at the right (12px
+  keyboard entry point also has a pointer path. View lists the views in the rail's order
+  (Home, Notes, Calendar, Garden, checked as the rail lights them), then the note display
+  toggles, the panels (Sidebar, Sidebar on the right, Backlinks, outline and events, Status
+  bar), the theme (Theme…, Dark theme), the window (Full screen and zoom) and the editor
+  font size, each group cut by a separator. Settings holds the vault folder and the config
+  files. Help carries Show welcome guide and Create a theme, then About ksic. Each menu
+  cell is its label with the same 12px either side (`scale::MENU_*`), so the gaps between
+  labels are even. The strip is an overlay, so the vault name at the right (12px
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. When a narrow window or zoom lets the open strip reach
@@ -357,8 +365,9 @@ so zoom scales the whole app.
   background, once per change of the vault: a return to the tab, a split pane and a
   window the tab is dragged into paint it at once, with its pan, zoom and selection. The status bar carries the name, reference count
   and last edit, and the empty garden offers New note. The Legend docks flush in the
-  pane's top-right corner (popover fill, hairlines on its left and bottom, 12px): one
-  32px bar with `Arrange` and a `Legend` toggle cut by a full-height hairline, and, open,
+  pane's top-right corner (popover fill, hairlines on its left and bottom, 12px rows): one
+  32px bar with `Arrange` and a `Legend` toggle (the 14px small ghost buttons of the
+  drawing's zoom bar) cut by a full-height hairline, and, open,
   nine 40px rows under it, each a 56px picture beside a name (foreground) and one muted
   line of meaning: plant (a note, taller if longer), flower (rose, lily or sunflower, by
   the note's name), leaf, bloom, gray, roots, bed, tree and pine. A picture is painted by
@@ -418,7 +427,8 @@ so zoom scales the whole app.
   because the tab's close control closes the view. Other toolbars, pane headers and the
   top bar share the sidebar fill; the
   status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 24px line of
-  12px metadata carrying the active tab's count and the note's word count on the left,
+  12px metadata carrying the active tab's count and, while a note is in front, its word
+  count on the left (a drawing, PDF or other file tab shows no words),
   and the note's character count, the caret's line/column and zoom on the right, each
   fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays are square popover fill with a 1px border. Dialogs, the command palette, the
@@ -584,7 +594,7 @@ extends it instead of restating it:
 | Colours | `cx.theme()` roles and `crate::theme::accent(theme)`; never literal hex/rgb (the welcome step's swatch strips are the one exception: they are theme data) |
 | Sizes | `scale.rs` constants and 4px-rem helpers (`scale::X*`, `ROW`, `BAR`, `ICON`, `ICON_SM`, `MARK`); 1px seams `px(scale::HAIRLINE_PX)` |
 | Seam / group divider | `format::divider(cx)`, full-height in its flex row; never a partial stub |
-| Rows | `item_row::item_row` for item rows, `rows::backlink_row` and the tree rows in `tree.rs`; 24px high, `text_sm`, `px_3`, hover `list_hover`, selected `list_active` |
+| Rows | `item_row::item_row` for item rows, `rows::backlink_row` and the tree rows in `tree.rs`; 24px high, `text_sm`, `px_3`, hover `list_hover`, selected `list_active`. A list with any timed row (`marker_slot`) gives every row the 40px time column (`scale::TIME_SLOT`), so an all-day title starts on the same line as the timed ones (Home Today, the Calendar Day panel) |
 | Buttons | kit `Button` `.primary()` (one result), `.danger()` (destructive), `.ghost()` (usually `.small()` in bars), `.outline()` (form fields); `format::text_button`/`compact_text_button` for toggle cells. **Raised edge** (the logo's tile): `.primary()` and `.danger()` go through `format::raised(button, disabled, cx)`, and an active `text_button` cell draws the same: 3px corners (`scale::BUTTON_RADIUS_PX`, the only rounded corner in the app) and a 1px edge lit from above (`theme::bevel`): a light top, slightly darkened sides and a dark bottom that tapers up round the bottom corners like a soft shadow. The edge is overlaid on the button's border so heights stay on the rhythm. The primary fill is near-white in dark mode and near-black in light mode, so there only the contrasting edge shows (the shadow, then the highlight); on danger fills both do. A disabled button is flat. Ghost, outline (fields), inputs, panels and overlays stay square and flat |
 | Dialogs / forms | `dialogs::dialog_footer` + the rules in AGENTS.md; the event and math forms share 32 rem width, popover fill, 1px border, `gap_4`/`p_4`, a fixed error line and `Cancel`/primary footer |
 | Overlays | `motion::overlay_enter` for panel and backdrop, popover fill + 1px border; kit dialogs use `DialogEntrance::None` |

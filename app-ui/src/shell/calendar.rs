@@ -2021,12 +2021,13 @@ impl Shell {
                             .into_any_element(),
                     );
                 }
+                let marker_slot = events.iter().any(|item| item.starts_timed_on(day));
                 for (position, item) in events.into_iter().enumerate() {
                     body.push(self.day_event_row(
                         position,
                         item,
                         day,
-                        width,
+                        (width, marker_slot),
                         cursor == Some(position),
                         cx,
                     ));
@@ -2103,7 +2104,7 @@ impl Shell {
         position: usize,
         item: &crate::calendar_view::CalendarItem,
         day: jiff::civil::Date,
-        width: f32,
+        (width, marker_slot): (f32, bool),
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2163,6 +2164,7 @@ impl Shell {
             marker_id: format!("calendar-day-event-time-{position}"),
             marker,
             toggles: false,
+            marker_slot,
             trailing: link,
             stacked: item_row::item_row_stacked(&title, &meta, room),
             title,

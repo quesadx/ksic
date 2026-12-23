@@ -1229,12 +1229,9 @@ impl Shell {
         if let Some(mode) = mode {
             bar = bar.suffix(div().flex().items_center().child(mode));
         }
-        let preview = self.main_active_tab().is_some_and(|tab| tab.preview);
-        // Save and Preview act on a note, so they are meaningless while a view tab
-        // is the selected one.
-        let view_selected = self.main_view_selected();
         // One menu for the strip: the kit TabBar only accepts Tab children. A right-click
-        // selects its tab first and the rows read the selection when they run.
+        // selects its tab first, so the menu reads the shell when it opens, not this
+        // frame: a note right-clicked while a view tab was selected keeps Save.
         div()
             .id("tab-strip")
             .test_support()
@@ -1266,10 +1263,19 @@ impl Shell {
             .context_menu({
                 let shell = cx.entity().downgrade();
                 let has_split = self.split.is_some();
-                move |menu, _, _| {
+                move |menu, _, cx| {
                     if selected.is_none() {
                         return menu;
                     }
+                    // Save and Reading view act on a note, so they are meaningless while
+                    // a view tab is the selected one.
+                    let (view_selected, preview) = shell.upgrade().map_or((true, false), |shell| {
+                        let shell = shell.read(cx);
+                        (
+                            shell.main_view_selected(),
+                            shell.main_active_tab().is_some_and(|tab| tab.preview),
+                        )
+                    });
                     let save = shell.clone();
                     let close = shell.clone();
                     let preview_shell = shell.clone();

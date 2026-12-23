@@ -791,19 +791,22 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
         assert_eq!(window.find("menu-view-zoom-reset").selected(), Some(false));
         assert_eq!(
             menu_rows(window),
+            // The views follow the rail; the panels, the theme and the window's scale
+            // each keep their own group.
             [
-                "Notes",
                 "Home",
+                "Notes",
                 "Calendar",
+                "Garden",
                 "Reading view",
                 "Readable line width",
                 "Smooth scrolling",
                 "Garden wind",
                 "Show file extensions",
-                "Backlinks, outline and events",
                 "Sidebar",
-                "Status bar",
                 "Sidebar on the right",
+                "Backlinks, outline and events",
+                "Status bar",
                 "Theme…",
                 "Dark theme",
                 "Full screen",
@@ -1094,8 +1097,7 @@ fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
                 "Change vault folder…",
                 "Open config folder",
                 "Open settings.json",
-                "Open keymap.json",
-                "About ksic"
+                "Open keymap.json"
             ]
         );
     })

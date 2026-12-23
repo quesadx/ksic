@@ -28,6 +28,9 @@ pub(super) enum ThemeApply {
 /// How long the editors wait for the highlight to settle before they take the new palette.
 const EDITOR_SETTLE: Duration = Duration::from_millis(60);
 
+/// The Create a theme guide's closing note, shown and announced as one sentence pair.
+const GUIDE_NOTE: &str = "ksic nudges text colours that would be hard to read on your page. Files in a vault's .ksic/themes folder travel with the vault.";
+
 /// One row of the picker.
 #[derive(Clone)]
 pub(super) struct ThemeRow {
@@ -452,9 +455,13 @@ impl Shell {
                     .px_2()
                     .text_xs()
                     .child(
+                        // A key is one token: it never wraps onto the next row's line.
                         div()
-                            .w(rems(scale::X10))
+                            .id(key)
+                            .test_support()
+                            .w(rems(scale::X12))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_color(foreground)
                             .child(key),
                     )
@@ -499,14 +506,16 @@ impl Shell {
                         .child(table)
                         .child(line("3. Open Choose theme. Your file is listed under Your themes: move through the list to preview it, Enter to keep it."))
                         .child(
+                            // The accessible name is the visible text, so a screen reader
+                            // and the eye read the same sentence.
                             div()
                                 .id("theme-guide-note")
                                 .test_support()
-                                .aria_label("ksic adjusts text that would be hard to read. A themes folder inside a vault's .ksic folder is shared with the vault.")
+                                .aria_label(GUIDE_NOTE)
                                 .text_xs()
                                 .line_height(relative(1.45))
                                 .text_color(muted)
-                                .child("ksic nudges text colours that would be hard to read on your page. Files in a vault's .ksic/themes folder travel with the vault."),
+                                .child(GUIDE_NOTE),
                         ),
                 )
                 .footer(dialog_footer(

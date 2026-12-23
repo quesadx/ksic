@@ -163,6 +163,9 @@ pub(super) fn rank_paths(notes: &[String], query: &str) -> Vec<String> {
 pub(super) fn count_label(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
+    } else if noun.ends_with(['s', 'x', 'z']) || noun.ends_with("ch") || noun.ends_with("sh") {
+        // `3 matches`, not `3 matchs`.
+        format!("{count} {noun}es")
     } else {
         format!("{count} {noun}s")
     }
@@ -553,6 +556,16 @@ mod tests {
             "Cannot write /tmp/file: denied."
         );
         assert_eq!(sentence("   "), "");
+    }
+
+    #[test]
+    fn counts_take_the_plural_their_noun_needs() {
+        use super::count_label;
+        assert_eq!(count_label(1, "match"), "1 match");
+        assert_eq!(count_label(3, "match"), "3 matches");
+        assert_eq!(count_label(0, "event"), "0 events");
+        assert_eq!(count_label(2, "more event"), "2 more events");
+        assert_eq!(count_label(2, "unsaved tab"), "2 unsaved tabs");
     }
 
     #[test]

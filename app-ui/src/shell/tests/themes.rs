@@ -257,6 +257,13 @@ fn the_palette_and_the_menus_reach_the_picker_and_the_guide(cx: &mut TestAppCont
         window.render_frame(cx);
         assert!(window.try_find("theme-guide").is_some());
         assert!(window.try_find("theme-guide-start").is_some());
+        // Every key stays on one line inside its 24px row (M66-001: `base00` wrapped
+        // onto the next row's line).
+        let row = window.rem_size() * crate::scale::ROW;
+        for key in ["base00", "base08", "base0D", "base0E"] {
+            let height = window.find(key).bounds().size.height;
+            assert!(height <= row, "{key} is {height:?} high, over one row");
+        }
     })
     .expect("the guide opens");
 }

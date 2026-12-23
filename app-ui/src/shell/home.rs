@@ -100,7 +100,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// "n more events": the quiet end of a capped list.
+    /// "n more events" ("1 more event"): the quiet end of a capped list.
     fn home_more(
         id: &'static str,
         text: String,
@@ -175,7 +175,7 @@ impl Shell {
         position: usize,
         item: &crate::calendar_view::CalendarItem,
         today: jiff::civil::Date,
-        width: f32,
+        (width, marker_slot): (f32, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text = item.text_on(today);
@@ -201,6 +201,7 @@ impl Shell {
             marker_id: format!("home-event-time-{position}"),
             marker,
             toggles: false,
+            marker_slot,
             trailing: None,
             stacked: item_row_stacked(&title, &meta, width),
             title,
@@ -268,14 +269,18 @@ impl Shell {
             _ => Vec::new(),
         };
         let mut rows: Vec<AnyElement> = Vec::new();
+        let marker_slot = events
+            .iter()
+            .take(HOME_ROWS)
+            .any(|item| item.starts_timed_on(today_date));
         for (position, item) in events.iter().take(HOME_ROWS).enumerate() {
-            rows.push(self.home_event_row(position, item, today_date, width, cx));
+            rows.push(self.home_event_row(position, item, today_date, (width, marker_slot), cx));
         }
         let total = events.len();
         if events.len() > HOME_ROWS {
             rows.push(Self::home_more(
                 "home-events-more",
-                format!("{} more events", events.len() - HOME_ROWS),
+                count_label(events.len() - HOME_ROWS, "more event"),
                 muted,
                 hover,
                 cx,

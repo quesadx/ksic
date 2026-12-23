@@ -69,7 +69,10 @@ fn welcome_opens_once_marks_seen_and_help_replays_it(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click("menu-help", cx);
         window.render_frame(cx);
-        assert_eq!(menu_rows(window), ["Show welcome guide", "Create a theme"]);
+        assert_eq!(
+            menu_rows(window),
+            ["Show welcome guide", "Create a theme", "About ksic"]
+        );
         window.click("menu-help-welcome", cx);
         window.render_frame(cx);
         assert!(window.try_find("welcome-guide").is_some());

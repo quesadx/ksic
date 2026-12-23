@@ -771,7 +771,7 @@ impl WelcomeGuide {
                     .border_l_1()
                     .border_b_1()
                     .border_color(theme.border)
-                    .text_xs()
+                    .text_sm()
                     .text_color(theme.foreground)
                     .child(legend_cell("Arrange"))
                     .child(super::format::divider(cx))

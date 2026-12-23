@@ -25,7 +25,11 @@ impl Shell {
             match &self.vault {
                 Some(vault) => {
                     let mut cells = vec![note_count(vault.notes.len())];
-                    if let Some(NoteView { words, .. }) = self.active_tab() {
+                    // A drawing, PDF or other file tab has no words; the last note tab's
+                    // count would describe a note that is not on screen.
+                    if let Some(NoteView { words, .. }) =
+                        self.active_tab().filter(|_| !self.view_selected())
+                    {
                         // Both counts come from the one tab cache, so the word
                         // and char cells cannot disagree in a frame.
                         cells.push(count_label(words.count(), "word"));

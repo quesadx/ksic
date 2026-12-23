@@ -934,6 +934,44 @@ fn tab_clicks_hide_calendar_and_project_dashboards(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_tab_menu_describes_the_tab_it_was_opened_on(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    assert!(cx.update(|cx| shell.read(cx).calendar_selected()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Right-click the note while the Calendar is the selected tab.
+        let mut strip = window.within("tab-strip");
+        let tab = strip
+            .find_by_label("alpha.md")
+            .path()
+            .last()
+            .cloned()
+            .expect("the note's tab");
+        strip.right_click(tab, cx);
+    })
+    .expect("right-click the note's tab");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = |label: &str| {
+            window
+                .find_all_by_role(Role::MenuItem)
+                .into_iter()
+                .find(|row| row.label() == Some(label))
+                .unwrap_or_else(|| panic!("{label} row"))
+        };
+        assert_ne!(row("Save").disabled(), Some(true), "Save acts on the note");
+        assert_ne!(row("Reading view").disabled(), Some(true));
+    })
+    .expect("tab menu");
+    assert!(cx.update(|cx| !shell.read(cx).main_view_selected()));
+}
+
+#[gpui_kit::test]
 fn live_and_source_modes_are_per_tab(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

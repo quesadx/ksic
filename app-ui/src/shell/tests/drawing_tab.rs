@@ -87,6 +87,40 @@ fn new_drawing_creates_a_marked_svg_lists_it_and_opens_a_tab(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_drawing_in_front_shows_no_word_count_from_the_note_behind_it(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_note("note.md".into(), OpenMode::Replace, window, cx);
+        });
+    })
+    .expect("open note");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(
+            status.contains("word"),
+            "a note counts its words: {status:?}"
+        );
+        create(&shell, "sketch", window, cx);
+    })
+    .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.read(cx).drawing_selected());
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(!status.contains("word"), "status was {status:?}");
+    })
+    .expect("drawing in front");
+}
+
+#[gpui_kit::test]
 fn a_bad_name_is_refused_and_an_existing_drawing_is_opened_not_replaced(cx: &mut TestAppContext) {
     let temp = vault_with_svg();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

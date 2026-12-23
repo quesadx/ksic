@@ -285,6 +285,28 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn day_panel_titles_start_on_one_line_beside_times(cx: &mut TestAppContext) {
+    // Today has an all-day event first, then timed ones: the all-day row keeps the
+    // time column, so its title lines up with theirs (M66-001).
+    let (temp, _, _) = calendar_fixture();
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-day-event-0").label(),
+            Some("Release day")
+        );
+        let all_day = window.find("calendar-day-event-time-0").bounds();
+        let timed = window.find("calendar-day-event-time-1").bounds();
+        assert_eq!(all_day.right(), timed.right(), "the titles start together");
+        assert!(timed.size.width >= window.rem_size() * crate::scale::TIME_SLOT);
+    })
+    .expect("day panel");
+}
+
+#[gpui_kit::test]
 fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
     let (temp, today, tomorrow) = calendar_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -2006,8 +2028,24 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
         window.render_frame(cx);
         assert_eq!(window.find("menu-view-calendar").selected(), Some(true));
         assert_eq!(window.find("menu-view-home").selected(), Some(false));
+
+        // Garden is a view like the rail's four: it opens its tab and takes the check.
+        window.click("menu-view-garden", cx);
+        window.render_frame(cx);
     })
     .expect("view menu checks");
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell.read(cx).garden_selected()));
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("menu-view-garden").selected(), Some(true));
+        assert_eq!(window.find("menu-view-calendar").selected(), Some(false));
+        assert_eq!(window.find("menu-view-notes").selected(), Some(false));
+    })
+    .expect("garden is checked");
 }
 
 #[gpui_kit::test]

@@ -16,6 +16,9 @@ pub(super) struct ItemRow {
     pub(super) marker_id: String,
     /// The marker is a button that acts on the item (a task); an event's is text.
     pub(super) toggles: bool,
+    /// Some row in this list has a time: keep the time column even when this row has
+    /// none, so every title in the list starts on the same line.
+    pub(super) marker_slot: bool,
     /// An action at the trailing edge, such as an event's link button.
     pub(super) trailing: Option<AnyElement>,
     pub(super) title: String,
@@ -52,7 +55,7 @@ pub(super) fn item_row_meta(context: &str, date: &str) -> String {
 const TITLE_GLYPH: f32 = 0.55;
 const META_GLYPH: f32 = 0.47;
 /// Side padding, the marker with its gap and the gap before the metadata.
-const ROW_OVERHEAD: f32 = scale::X3 * 2. + scale::X6 + scale::X2 + scale::X3;
+const ROW_OVERHEAD: f32 = scale::X3 * 2. + scale::TIME_SLOT + scale::X2 + scale::X3;
 
 /// Whether the metadata no longer fits beside the title on a `width` rem measure, so
 /// it moves below. Used for both the row's height and its layout, so the two agree.
@@ -100,11 +103,15 @@ where
         label.push_str(&meta);
     }
     let on_marker = actions.marker;
-    let marker = (!spec.marker.is_empty()).then(|| {
+    let marker = (!spec.marker.is_empty() || spec.marker_slot).then(|| {
         let marker = div()
             .id(spec.marker_id.clone())
             .test_support()
             .flex_none()
+            .when(spec.marker_slot, |marker| {
+                marker.min_w(rems(scale::TIME_SLOT))
+            })
+            .whitespace_nowrap()
             .text_xs()
             .text_color(muted)
             .child(spec.marker.clone());

@@ -28,6 +28,10 @@ pub(crate) const ICON_SM: f32 = 0.75;
 // Marks: accent squares, state dots and the draining notice bar.
 pub(crate) const MARK: f32 = X1;
 
+/// An item list's time column: a 12px `HH:MM` with room to spare, so titles start on one
+/// line whether or not their row has a time (an all-day event beside timed ones).
+pub(crate) const TIME_SLOT: f32 = X10;
+
 // The Garden's 2:1 dimetric pitch: one plant tile is DX half-wide and DY half-tall
 // on screen. Close enough that plants crowd like a bed, not a ruled grid.
 pub(crate) const ISO_DX: f32 = X12;
@@ -82,7 +86,8 @@ pub(crate) const LOGO: f32 = 8.0;
 pub(crate) const TREE_INDENT: f32 = X3;
 pub(crate) const MENU_FILE: f32 = 3.0;
 pub(crate) const MENU_VIEW: f32 = 3.5;
-pub(crate) const MENU_SETTINGS: f32 = 5.5;
+// Each menu cell is its label plus the same 12px either side, so the strip's gaps are even.
+pub(crate) const MENU_SETTINGS: f32 = 4.75;
 pub(crate) const MENU_HELP: f32 = 3.5;
 pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS + MENU_HELP;
 /// The top bar's centred Go to note control: icon, label and insets, rounded up.
@@ -139,6 +144,7 @@ mod tests {
             ROW,
             BAR,
             MARK,
+            TIME_SLOT,
             ISO_DX,
             ISO_DY,
             SIDEBAR,

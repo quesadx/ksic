@@ -246,9 +246,11 @@ impl Shell {
     ) -> AnyElement {
         let theme = cx.theme();
         let (foreground, muted) = (theme.foreground, theme.muted_foreground);
+        // The 14px `small` ghost buttons of every docked bar (the drawing's zoom bar),
+        // though the card under them reads in 12px.
         let arrange = Button::new("garden-arrange")
             .label(if arranging { "Done" } else { "Arrange" })
-            .xsmall()
+            .small()
             .ghost()
             .selected(arranging)
             .tooltip(
@@ -264,7 +266,7 @@ impl Shell {
             }));
         let toggle = Button::new("garden-legend-toggle")
             .label("Legend")
-            .xsmall()
+            .small()
             .ghost()
             .selected(!hidden)
             .tooltip(if hidden { "Show legend" } else { "Hide legend" }.to_owned())
@@ -279,7 +281,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_center()
-                .px(px(rem * scale::X2))
+                .px(px(rem * scale::X3))
                 .child(button)
         };
         let bar = div()

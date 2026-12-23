@@ -395,7 +395,6 @@ impl Shell {
         // Views are tabs; the selected tab alone decides which item is checked.
         let has_note = self.active_tab().is_some() && !self.view_selected();
         let calendar = self.calendar_surface();
-        let notes = !self.view_selected();
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;
@@ -406,21 +405,22 @@ impl Shell {
             self.editor_font_size > app_runtime::Settings::EDITOR_FONT_SIZE_MIN;
         let can_reset_editor_font =
             self.editor_font_size != app_runtime::Settings::EDITOR_FONT_SIZE_DEFAULT;
+        // The views in the rail's order, checked exactly when the rail lights their cell.
         let mut rows: Vec<AnyElement> = vec![self.menu_item(
-            "menu-view-notes",
-            "Notes",
-            true,
-            notes,
-            cx,
-            |this, window, cx| this.show_notes(window, cx),
-        )];
-        rows.push(self.menu_item(
             "menu-view-home",
             "Home",
             self.vault.is_some(),
             self.home_selected(),
             cx,
             |this, window, cx| this.show_home(window, cx),
+        )];
+        rows.push(self.menu_item(
+            "menu-view-notes",
+            "Notes",
+            true,
+            self.notes_selected(),
+            cx,
+            |this, window, cx| this.show_notes(window, cx),
         ));
         rows.push(self.menu_item(
             "menu-view-calendar",
@@ -429,6 +429,14 @@ impl Shell {
             calendar,
             cx,
             |this, window, cx| this.show_calendar(window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-view-garden",
+            "Garden",
+            self.vault.is_some(),
+            self.garden_selected(),
+            cx,
+            |this, window, cx| this.show_garden(window, cx),
         ));
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
@@ -471,15 +479,8 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_show_extensions(cx),
         ));
+        // The window's panels, the sidebar's side beside the sidebar.
         rows.push(top_menu_separator(cx));
-        rows.push(self.menu_item(
-            "menu-view-right-panel",
-            "Backlinks, outline and events",
-            self.vault.is_some(),
-            self.layout.right_panel,
-            cx,
-            |this, window, cx| this.toggle_right_panel(window, cx),
-        ));
         rows.push(self.menu_item(
             "menu-view-sidebar",
             "Sidebar",
@@ -489,14 +490,6 @@ impl Shell {
             |this, _, cx| this.toggle_sidebar(cx),
         ));
         rows.push(self.menu_item(
-            "menu-view-status",
-            "Status bar",
-            true,
-            self.layout.status_bar,
-            cx,
-            |this, _, cx| this.toggle_status_bar(cx),
-        ));
-        rows.push(self.menu_item(
             "menu-view-sidebar-right",
             "Sidebar on the right",
             self.layout.sidebar,
@@ -504,6 +497,23 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_sidebar_side(cx),
         ));
+        rows.push(self.menu_item(
+            "menu-view-right-panel",
+            "Backlinks, outline and events",
+            self.vault.is_some(),
+            self.layout.right_panel,
+            cx,
+            |this, window, cx| this.toggle_right_panel(window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-view-status",
+            "Status bar",
+            true,
+            self.layout.status_bar,
+            cx,
+            |this, _, cx| this.toggle_status_bar(cx),
+        ));
+        rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-themes",
             "Theme…",
@@ -520,6 +530,8 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_theme(cx),
         ));
+        // The window's size and scale.
+        rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-full-screen",
             "Full screen",
@@ -528,7 +540,6 @@ impl Shell {
             cx,
             |_, window, _| window.toggle_fullscreen(),
         ));
-        rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-zoom-in",
             "Zoom in",
@@ -626,14 +637,6 @@ impl Shell {
             cx,
             |this, _, cx| this.open_config_file("keymap.json", &keymap_starter(), cx),
         ));
-        rows.push(self.menu_item(
-            "menu-settings-about",
-            "About ksic",
-            true,
-            false,
-            cx,
-            |this, _, cx| this.show_about(cx),
-        ));
         rows
     }
 
@@ -654,6 +657,16 @@ impl Shell {
                 false,
                 cx,
                 |this, window, cx| this.open_theme_guide(window, cx),
+            ),
+            // About lives under Help, where desktop apps keep it.
+            top_menu_separator(cx),
+            self.menu_item(
+                "menu-help-about",
+                "About ksic",
+                true,
+                false,
+                cx,
+                |this, _, cx| this.show_about(cx),
             ),
         ]
     }
