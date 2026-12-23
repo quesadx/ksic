@@ -13,34 +13,38 @@ pub(crate) struct EditorElement {
 pub(crate) struct PrepaintState {
     wrapped: std::rc::Rc<Lines>,
     /// Per-line wrap-row count (see [`EditorState::wrap_rows`]).
-    wrap_rows: Vec<usize>,
+    wrap_rows: std::rc::Rc<Vec<usize>>,
     /// The hovered line's gutter drag grip (line, rect) + its cursor hitbox.
     grip: Option<(usize, Bounds<Pixels>)>,
     grip_hb: Option<Hitbox>,
     /// Top offset of each logical line relative to the editor's top.
-    line_tops: Vec<Pixels>,
+    line_tops: std::rc::Rc<Vec<Pixels>>,
     /// Per-logical-line wrap-row height (variable for headings + images).
-    line_heights: Vec<Pixels>,
+    line_heights: std::rc::Rc<Vec<Pixels>>,
     /// `Some` for a line painted as an inline image instead of its source text.
-    widgets: Vec<Option<Box<Block>>>,
+    widgets: std::rc::Rc<Vec<Option<Box<Block>>>>,
     /// Per-line fenced-code-block background (rounded full-width box).
-    backgrounds: Vec<Option<CodeBg>>,
+    backgrounds: std::rc::Rc<Vec<Option<CodeBg>>>,
     /// `Some` for a line painted as a table-grid row instead of source.
-    tables: Vec<Option<Box<TableRow>>>,
+    tables: std::rc::Rc<Vec<Option<Box<TableRow>>>>,
     /// Per-line display→source byte map for marker-hidden rows (W6).
-    maps: Vec<Option<std::rc::Rc<Vec<usize>>>>,
+    maps: std::rc::Rc<Vec<Option<std::rc::Rc<Vec<usize>>>>>,
     /// Per-line gutter decoration (blockquote / list / checkbox).
-    marks: Vec<Option<LineMark>>,
+    marks: std::rc::Rc<Vec<Option<LineMark>>>,
     /// Per-line right-to-left geometry (#66); `None` on LTR rows. Committed to
     /// [`EditorState::rtl_rows`] in paint, like `line_insets`.
     rtl: Vec<Option<Box<RtlRow>>>,
     /// Per-line inline `$…$` formulas (image + display offset + source range), painted over
     /// their spacers in the shaped text.
-    inline_maths: Vec<Vec<InlineMath>>,
+    inline_maths: std::rc::Rc<Vec<Vec<InlineMath>>>,
+    /// Per-line text inset, image/table row flag and file-chip source (from the shaping).
+    line_insets: std::rc::Rc<Vec<Pixels>>,
+    widget_rows: std::rc::Rc<Vec<bool>>,
+    chip_rows: std::rc::Rc<Vec<Option<(SharedString, bool)>>>,
     /// Corner-grip hitbox for each painted inline image, in `widgets` order — so
     /// paint can set the resize cursor over each (hitboxes must be inserted in
     /// prepaint). Parallels the images paint walks, indexed by image count.
-    image_grips: Vec<Hitbox>,
+    image_grips: Vec<(usize, Hitbox)>,
     /// Pointer-cursor hitboxes (`(line, hitbox)`) for clickable gutter checkboxes
     /// and file chips, so the cursor flips to a hand over them (like the image
     /// grips' resize cursor). Set in paint via `set_cursor_style`.
@@ -180,38 +184,8 @@ impl Element for EditorElement {
                     caret_row,
                     selection,
                 );
-                // Mirror prepaint's `line_tops` walk exactly (same `line_pads`),
-                // or the element lays out shorter than it paints.
-                let (heights, backgrounds, tables, rows) = (
-                    &shaped.heights,
-                    &shaped.backgrounds,
-                    &shaped.tables,
-                    &shaped.wrap_rows,
-                );
-                let mut y = px(0.);
-                let mut needed = px(0.);
-                let mut new_tops: Vec<Pixels> = Vec::with_capacity(heights.len());
-                for (i, h) in heights.iter().enumerate() {
-                    let tbl = tables.get(i).and_then(Option::as_deref);
-                    let (top, bot) = line_pads(backgrounds[i], tbl);
-                    y += top;
-                    new_tops.push(y);
-                    let row_h = *h * rows[i] as f32;
-                    // A table's hover "+" add-row strip paints just below its
-                    // last row (see `TableAdds`). Keep that space inside the
-                    // element for a table near the document's end — outside
-                    // the element the strip's hitbox is masked off and its
-                    // clicks never reach the bounds-gated mouse handlers
-                    // (the add-column strip never has this problem: it
-                    // borrows horizontal space, which always exists).
-                    if let Some(t) = tbl
-                        && t.is_last
-                        && !t.col_widths.is_empty()
-                    {
-                        needed = needed.max(y + row_h + (*h * 0.75).max(px(12.)));
-                    }
-                    y += row_h + bot;
-                }
+                let (frame, _) = &shaped;
+                let (y, needed, new_tops) = (frame.bottom, frame.needed, &frame.tops);
                 // Scroll anchoring (Cditor's anchor-restore): the SAME content
                 // generation as the last paint means no edit happened — so a
                 // height difference here is an ASYNC change (a math/mermaid/
@@ -333,19 +307,26 @@ impl Element for EditorElement {
                 && m.selection == selection
                 && m.font_size == font_size
         });
-        let ShapedDoc {
-            wrapped,
-            heights: line_heights,
-            widgets,
-            backgrounds,
-            tables,
-            maps,
-            marks,
-            inline_maths,
-            wrap_rows,
-            rtl_rows: rtl_layout,
-            provisional,
-        } = if let Some(m) = memo {
+        let (
+            Frame {
+                wrapped,
+                heights: line_heights,
+                widgets,
+                backgrounds,
+                tables,
+                maps,
+                marks,
+                inline_maths,
+                wrap_rows,
+                tops: line_tops,
+                insets: line_insets,
+                widget_rows,
+                chip_rows,
+                provisional,
+                ..
+            },
+            rtl_layout,
+        ) = if let Some(m) = memo {
             m.shaped
         } else if editor.content.is_empty() {
             let w = shape_all(
@@ -372,6 +353,7 @@ impl Element for EditorElement {
                 rtl_rows: (0..n).map(|_| None).collect(),
                 provisional: None,
             }
+            .freeze()
         } else {
             shape_for(
                 editor,
@@ -405,23 +387,7 @@ impl Element for EditorElement {
             }
         }
 
-        // Top offset of each logical line (running sum of variable wrap heights),
-        // reserving a gap above/below each code block so its padded box has its
-        // own space (no overlap with the adjacent line, no blank line required).
-        let mut line_tops = Vec::with_capacity(wrapped.len());
-        let mut y = px(0.);
-        for (idx, lh) in line_heights.iter().enumerate() {
-            // Code-box pads plus the table gutter rows (see `line_pads`) — baked
-            // into line_tops so the caret / click / paint all shift with them,
-            // and neither table affordance overlaps the adjacent line.
-            let (top_pad, bot_pad) = line_pads(
-                backgrounds.get(idx).copied().flatten(),
-                tables.get(idx).and_then(Option::as_deref),
-            );
-            y += top_pad;
-            line_tops.push(y);
-            y += *lh * wrap_rows[idx] as f32 + bot_pad;
-        }
+        // Each row's top comes with the shaping (`ShapedDoc::freeze`).
 
         // Right-to-left rows (#66): direction from the SOURCE line — the same
         // `base_direction` the reader uses, so the two views can never disagree
@@ -482,9 +448,21 @@ impl Element for EditorElement {
         // image-bounds math (row inset + IMG_ROW_PAD, live drag size) exactly so
         // the grip pins to the painted corner (incl. list-item images, which inset
         // past their bullet).
+        // ksic patch (M61-017): hitboxes and hover rects only for rows within a viewport of the
+        // visible area (one above, two below, the link band below). Nothing offscreen can be
+        // hovered or clicked, and walking every row of a large note was most of a reused frame.
+        // `line_tops` is ascending, so the range is two binary searches; the row that straddles
+        // the band's top edge stays in.
+        let near = {
+            let vh = f32::from(window.viewport_size().height).max(1.);
+            let top = -f32::from(bounds.origin.y);
+            let (lo, hi) = (px(top - vh), px(top + 2. * vh));
+            line_tops.partition_point(|t| *t < lo).saturating_sub(1)
+                ..line_tops.partition_point(|t| *t <= hi)
+        };
         let mut image_grips = Vec::new();
-        for (i, w) in widgets.iter().enumerate() {
-            if let Some(Block::Image(img)) = w.as_deref()
+        for i in near.clone() {
+            if let Some(Block::Image(img)) = widgets[i].as_deref()
                 && img.resizable
             {
                 let inset = row_inset(
@@ -500,7 +478,7 @@ impl Element for EditorElement {
                     size(img_w, img_h),
                 );
                 let grip = EditorState::image_grip(img_bounds);
-                image_grips.push(window.insert_hitbox(grip, HitboxBehavior::Normal));
+                image_grips.push((i, window.insert_hitbox(grip, HitboxBehavior::Normal)));
             }
         }
 
@@ -510,7 +488,8 @@ impl Element for EditorElement {
         let mut checkbox_grips = Vec::new();
         let mut chip_grips = Vec::new();
         let mut alert_fold_grips = Vec::new();
-        for (i, lh) in line_heights.iter().enumerate() {
+        for i in near.clone() {
+            let lh = &line_heights[i];
             if let Some(LineMark::Check { bullet_x, .. }) = marks.get(i).copied().flatten() {
                 let sz = font_size * CHECKBOX_SCALE;
                 let pad = px(4.);
@@ -582,7 +561,15 @@ impl Element for EditorElement {
                     .shape_line(text.clone(), chip_fs, &[run], None)
                     .width()
             };
-            for (i, bg) in backgrounds.iter().enumerate() {
+            // A card whose top row is above the band still shows: start from its top.
+            let mut from = near.start;
+            while from > 0
+                && backgrounds[from].is_some_and(|b| !b.top)
+                && backgrounds[from - 1].is_some()
+            {
+                from -= 1;
+            }
+            for (i, bg) in backgrounds.iter().enumerate().take(near.end).skip(from) {
                 let Some(cb) = bg.as_ref().filter(|cb| cb.top) else {
                     continue;
                 };
@@ -668,7 +655,8 @@ impl Element for EditorElement {
         let mut heading_row_rects = Vec::new();
         if editor.markdown_style.is_some() && !editor.content.is_empty() {
             let starts = editor.line_starts();
-            for (i, line_shaped) in wrapped.iter().enumerate() {
+            for i in near.clone() {
+                let line_shaped = &wrapped[i];
                 // A fence's `# comment` line isn't a heading; folded rows
                 // (height 0, inside an outer fold) can't anchor a chevron.
                 if backgrounds.get(i).and_then(Option::as_ref).is_some() {
@@ -723,17 +711,10 @@ impl Element for EditorElement {
         let mut inline_image_grips = Vec::new();
         if editor.markdown_style.is_some() && !editor.content.is_empty() {
             let starts = editor.line_starts();
-            // ksic patch: only rows within a viewport of the visible area get link
-            // hitboxes. Nothing offscreen can be hovered, and rows beyond the shaping
-            // band are unshaped placeholders. Scanning every row of a large note for
-            // links cost about a sixth of its frame. `line_tops` is ascending, so the
-            // range is two binary searches; the row that straddles the band's top
-            // edge stays in.
-            let vh = f32::from(window.viewport_size().height).max(1.);
-            let top = -f32::from(bounds.origin.y);
-            let (lo, hi) = (px(top - vh), px(top + 2. * vh));
-            let first = line_tops.partition_point(|t| *t < lo).saturating_sub(1);
-            let last = line_tops.partition_point(|t| *t <= hi);
+            // ksic patch: only rows in the `near` band get link hitboxes (rows beyond the
+            // shaping band are unshaped placeholders; scanning every row for links cost about a
+            // sixth of a large note's frame).
+            let (first, last) = (near.start, near.end);
             for (i, line_shaped) in wrapped
                 .iter()
                 .enumerate()
@@ -836,8 +817,8 @@ impl Element for EditorElement {
         // region's first line, so measure each pill (the same x-advance paint
         // uses) and insert a hitbox — the cursor is set during paint.
         let mut prop_pill_grips = Vec::new();
-        for (i, w) in widgets.iter().enumerate() {
-            if let Some(Block::Properties(p)) = w.as_deref() {
+        for i in near.clone() {
+            if let Some(Block::Properties(p)) = widgets[i].as_deref() {
                 let origin = point(bounds.origin.x, bounds.origin.y + line_tops[i]);
                 for b in prop_pill_bounds(p, origin, &font, font_size, window) {
                     prop_pill_grips.push(window.insert_hitbox(b, HitboxBehavior::Normal));
@@ -867,7 +848,7 @@ impl Element for EditorElement {
             && mouse.x <= bounds.origin.x + bounds.size.width
         {
             let y = mouse.y - bounds.origin.y;
-            let row = (0..line_tops.len()).find(|&i| {
+            let row = near.clone().find(|&i| {
                 let h = line_heights[i] * wrap_rows[i] as f32;
                 h > px(0.5) && y >= line_tops[i] && y < line_tops[i] + h
             });
@@ -1434,6 +1415,9 @@ impl Element for EditorElement {
             marks,
             rtl,
             inline_maths,
+            line_insets,
+            widget_rows,
+            chip_rows,
             image_grips,
             checkbox_grips,
             code_chips,
@@ -1536,12 +1520,32 @@ impl Element for EditorElement {
         // through its descendants. Popped on dedent, reset off the list.
         let mut outline: Vec<Pixels> = Vec::new();
         let viewport_h = window.viewport_size().height;
+        // ksic patch (M61-017): walk only the rows the cull below can let through (the same
+        // 64 px of slack), backed up to the start of a list run so the nesting guides know
+        // their ancestors (a row off a list clears them, so the state there is empty).
+        let rows = {
+            let tops = &prepaint.line_tops;
+            let lo = -bounds.origin.y - px(64.);
+            let hi = viewport_h - bounds.origin.y + px(64.);
+            let mut from = tops.partition_point(|t| *t < lo).saturating_sub(1);
+            while from > 0
+                && matches!(
+                    prepaint.marks[from - 1],
+                    Some(LineMark::List { .. } | LineMark::Check { .. })
+                )
+            {
+                from -= 1;
+            }
+            from..tops.partition_point(|t| *t <= hi)
+        };
         for (i, ((line, top), lh)) in prepaint
             .wrapped
             .iter()
             .zip(prepaint.line_tops.iter())
             .zip(prepaint.line_heights.iter())
             .enumerate()
+            .take(rows.end)
+            .skip(rows.start)
         {
             let origin = point(bounds.origin.x, bounds.origin.y + *top);
             // Right-to-left row (#66): its text right-aligns by `shift`, and
@@ -1981,7 +1985,7 @@ impl Element for EditorElement {
                 if w.resizable {
                     let grip = EditorState::image_grip(img_bounds);
                     window.paint_quad(fill(grip, grip_color).corner_radii(Corners::all(px(3.))));
-                    if let Some(hitbox) = prepaint.image_grips.get(image_rects.len()) {
+                    if let Some((_, hitbox)) = prepaint.image_grips.iter().find(|(r, _)| *r == i) {
                         window.set_cursor_style(CursorStyle::ResizeLeftRight, hitbox);
                     }
                     image_rects.push((i, img_bounds));
@@ -2318,27 +2322,10 @@ impl Element for EditorElement {
         let line_tops = std::mem::take(&mut prepaint.line_tops);
         let line_heights = std::mem::take(&mut prepaint.line_heights);
         let offset_maps = std::mem::take(&mut prepaint.maps);
-        let widget_rows: Vec<bool> = prepaint
-            .widgets
-            .iter()
-            .enumerate()
-            .map(|(i, w)| w.is_some() || prepaint.tables.get(i).is_some_and(Option::is_some))
-            .collect();
+        let widget_rows = std::mem::take(&mut prepaint.widget_rows);
         let table_rows = std::mem::take(&mut prepaint.tables);
-        let line_insets: Vec<Pixels> = prepaint
-            .backgrounds
-            .iter()
-            .zip(prepaint.marks.iter())
-            .map(|(bg, mark)| row_inset(*bg, *mark))
-            .collect();
-        let chip_rows: Vec<Option<(SharedString, bool)>> = prepaint
-            .widgets
-            .iter()
-            .map(|w| match w.as_deref() {
-                Some(Block::Chip { src, wiki, .. }) => Some((src.clone(), *wiki)),
-                _ => None,
-            })
-            .collect();
+        let line_insets = std::mem::take(&mut prepaint.line_insets);
+        let chip_rows = std::mem::take(&mut prepaint.chip_rows);
         // Code-card chrome: the language tag + Copy button laid out in prepaint.
         // Each label sits on an opaque pill of the card color so it stays
         // readable over a long first line; hover brightens it.
@@ -2710,6 +2697,68 @@ fn shape_inline_images(
     (nd, nr, nm, inline)
 }
 
+impl ShapedDoc {
+    /// Freeze this shaping into a shareable [`Frame`], deriving the per-row geometry once. The
+    /// right-to-left layouts come back apart (they are not cloneable), empty when no row has any.
+    fn freeze(self) -> (Frame, RtlRows) {
+        let n = self.heights.len();
+        let mut tops = Vec::with_capacity(n);
+        let mut insets = Vec::with_capacity(n);
+        let mut widget_rows = Vec::with_capacity(n);
+        let mut chip_rows = Vec::with_capacity(n);
+        let (mut y, mut needed) = (px(0.), px(0.));
+        for i in 0..n {
+            let (h, bg, tbl) = (self.heights[i], self.backgrounds[i], self.tables[i].as_deref());
+            // Code-box pads plus the table gutter rows (see `line_pads`), baked into the tops so
+            // the caret, clicks and paint all shift with them.
+            let (top, bot) = line_pads(bg, tbl);
+            y += top;
+            tops.push(y);
+            let row_h = h * self.wrap_rows[i] as f32;
+            // A table's hover "+" add-row strip paints just below its last row (see
+            // `TableAdds`): keep that space inside the element for a table near the end, or the
+            // strip's hitbox is masked off and its clicks never reach the mouse handlers.
+            if let Some(t) = tbl
+                && t.is_last
+                && !t.col_widths.is_empty()
+            {
+                needed = needed.max(y + row_h + (h * 0.75).max(px(12.)));
+            }
+            y += row_h + bot;
+            insets.push(row_inset(bg, self.marks[i]));
+            widget_rows.push(self.widgets[i].is_some() || tbl.is_some());
+            chip_rows.push(match self.widgets[i].as_deref() {
+                Some(Block::Chip { src, wiki, .. }) => Some((src.clone(), *wiki)),
+                _ => None,
+            });
+        }
+        let rtl = if self.rtl_rows.iter().all(Option::is_none) {
+            Vec::new()
+        } else {
+            self.rtl_rows
+        };
+        let frame = Frame {
+            wrapped: self.wrapped,
+            heights: std::rc::Rc::new(self.heights),
+            widgets: std::rc::Rc::new(self.widgets),
+            backgrounds: std::rc::Rc::new(self.backgrounds),
+            tables: std::rc::Rc::new(self.tables),
+            maps: std::rc::Rc::new(self.maps),
+            marks: std::rc::Rc::new(self.marks),
+            inline_maths: std::rc::Rc::new(self.inline_maths),
+            wrap_rows: std::rc::Rc::new(self.wrap_rows),
+            tops: std::rc::Rc::new(tops),
+            bottom: y,
+            needed,
+            insets: std::rc::Rc::new(insets),
+            widget_rows: std::rc::Rc::new(widget_rows),
+            chip_rows: std::rc::Rc::new(chip_rows),
+            provisional: self.provisional,
+        };
+        (frame, rtl)
+    }
+}
+
 /// Shape the document for this frame. A frame whose inputs equal the last shaping's (a caret
 /// blink, a scroll inside the shaping band, a hover elsewhere) reuses it: shaping was 21 of
 /// a 1 MB note's 31 ms frame. ksic patch.
@@ -2727,7 +2776,7 @@ fn shape_for(
     wrap_width: Option<Pixels>,
     caret_row: Option<usize>,
     selection: (usize, usize),
-) -> ShapedDoc {
+) -> (Frame, RtlRows) {
     let sf = window.scale_factor();
     let scan = editor.scan_data();
     let cacheable = editor.editing_block.is_none()
@@ -2757,7 +2806,8 @@ fn shape_for(
         return shape_with(
             editor, window, font, color, font_size, wrap_width, caret_row, selection, sf, &scan,
             band, None,
-        );
+        )
+        .freeze();
     };
     if let Some(hit) = caches
         .doc
@@ -2766,7 +2816,7 @@ fn shape_for(
         .filter(|c| c.key == key && c.probes.iter().all(|p| p.still_valid(editor)))
     {
         caches.reused.set(caches.reused.get() + 1);
-        return hit.shaped.unpack();
+        return (hit.shaped.clone(), Vec::new());
     }
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let shaped = shape_with(
@@ -2774,16 +2824,14 @@ fn shape_for(
         Some(&log),
     );
     let probes = std::mem::take(&mut *log.borrow_mut());
-    if let Some(copy) = shaped.pack() {
-        *caches.doc.borrow_mut() = Some(DocCache {
-            key,
-            probes,
-            shaped: copy,
-        });
-    } else {
-        *caches.doc.borrow_mut() = None;
-    }
-    shaped
+    let (frame, rtl) = shaped.freeze();
+    // A right-to-left row's bidi layout is not cloneable, so such a document is not cached.
+    *caches.doc.borrow_mut() = rtl.is_empty().then(|| DocCache {
+        key,
+        probes,
+        shaped: frame.clone(),
+    });
+    (frame, rtl)
 }
 
 /// The shaping call itself; with a `log`, every provider records each call.

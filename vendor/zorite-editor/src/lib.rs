@@ -874,18 +874,18 @@ pub struct EditorState {
     /// offset relative to the editor's top — both used for hit-testing and
     /// cursor/IME positioning.
     wrapped: std::rc::Rc<Lines>,
-    line_tops: Vec<Pixels>,
+    line_tops: std::rc::Rc<Vec<Pixels>>,
     /// Per-logical-line wrap-row count (from the last paint). Geometry reads
     /// this, not `wrapped[i].wrap_boundaries()` — a windowed-out line's entry
     /// in `wrapped` is an empty placeholder.
-    wrap_rows: Vec<usize>,
+    wrap_rows: std::rc::Rc<Vec<usize>>,
     /// Per-logical-line wrap-row height. Variable so a heading (bigger font) gets
     /// a taller row (W2); `line_height` is the base/fallback for the empty doc
     /// and any row without a recorded height.
-    line_heights: Vec<Pixels>,
+    line_heights: std::rc::Rc<Vec<Pixels>>,
     /// Per-logical-line table-grid row (from the last paint), so a click /
     /// Tab / caret hit-tests against cells instead of the raw source line.
-    table_rows: Vec<Option<Box<TableRow>>>,
+    table_rows: std::rc::Rc<Vec<Option<Box<TableRow>>>>,
     /// Hover-revealed "+" add-row / add-column strips for each table (issue #16),
     /// each paired with the table row to seat the caret in before inserting. From
     /// the last paint, committed only while the table is hovered; hit-tested on
@@ -910,14 +910,14 @@ pub struct EditorState {
     /// Per-logical-line flag: this row is painted as an inline image (W4), so a
     /// click on it places the caret at the line start instead of hit-testing
     /// source text. From the last paint.
-    widget_rows: Vec<bool>,
+    widget_rows: std::rc::Rc<Vec<bool>>,
     /// Per-logical-line display→source byte map for rows with hidden markers
     /// (W6); `None` when the painted text equals the source. From the last paint.
-    offset_maps: Vec<Option<std::rc::Rc<Vec<usize>>>>,
+    offset_maps: std::rc::Rc<Vec<Option<std::rc::Rc<Vec<usize>>>>>,
     /// Per-logical-line horizontal text inset (and so the caret/selection/hit-test
     /// inset): non-zero for fenced code blocks and gutter marks (blockquotes,
     /// lists). From the last paint.
-    line_insets: Vec<Pixels>,
+    line_insets: std::rc::Rc<Vec<Pixels>>,
     /// Per-logical-line right-to-left geometry (#66), `None` on every LTR row
     /// so an LTR document pays nothing. From the last paint. See [`RtlRow`].
     rtl_rows: Vec<Option<Box<RtlRow>>>,
@@ -1004,7 +1004,7 @@ pub struct EditorState {
     block_math_em: Option<f32>,
     /// Per-logical-line `src` for rows painted as a file chip (from the last
     /// paint), so a left-click can open it and a right-click can edit it.
-    chip_rows: Vec<Option<(SharedString, bool)>>,
+    chip_rows: std::rc::Rc<Vec<Option<(SharedString, bool)>>>,
     /// Window-space painted bounds of each inline image, with its logical line
     /// index (from the last paint), so a press near a corner can start a resize
     /// and know which `![](src)` line to rewrite. One entry per rendered image.
@@ -1201,14 +1201,14 @@ impl EditorState {
             clipboard_writer: None,
             search: None,
             wrapped: Default::default(),
-            line_tops: Vec::new(),
-            line_heights: Vec::new(),
-            wrap_rows: Vec::new(),
-            widget_rows: Vec::new(),
-            offset_maps: Vec::new(),
-            line_insets: Vec::new(),
+            line_tops: Default::default(),
+            line_heights: Default::default(),
+            wrap_rows: Default::default(),
+            widget_rows: Default::default(),
+            offset_maps: Default::default(),
+            line_insets: Default::default(),
             rtl_rows: Vec::new(),
-            table_rows: Vec::new(),
+            table_rows: Default::default(),
             table_row_add_rects: Vec::new(),
             table_col_add_rects: Vec::new(),
             table_hover_zones: Vec::new(),
@@ -1246,7 +1246,7 @@ impl EditorState {
             code_highlight: None,
             auto_replace: None,
             last_replaced: None,
-            chip_rows: Vec::new(),
+            chip_rows: Default::default(),
             image_rects: Vec::new(),
             checkbox_rects: Vec::new(),
             code_chip_rects: Vec::new(),
@@ -7286,38 +7286,6 @@ impl ShapedDoc {
         std::rc::Rc::get_mut(&mut self.wrapped).expect("wrapped lines are unshared while shaping")
     }
 
-    /// The cross-frame cache's copy: the shaped lines are shared and the per-row slots, nearly
-    /// all `None`, keep only their occupied rows (a dense copy cost +9 MiB on a 1 MB note).
-    /// `None` when a row reads right-to-left (its bidi rows are not cloneable).
-    fn pack(&self) -> Option<PackedDoc> {
-        fn sparse<T: Clone>(slots: &[Option<T>]) -> Vec<(usize, T)> {
-            slots
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| s.clone().map(|s| (i, s)))
-                .collect()
-        }
-        self.rtl_rows.iter().all(Option::is_none).then(|| PackedDoc {
-            provisional: self.provisional,
-            rows: self.heights.len(),
-            wrapped: self.wrapped.clone(),
-            heights: self.heights.clone(),
-            wrap_rows: self.wrap_rows.clone(),
-            widgets: sparse(&self.widgets),
-            backgrounds: sparse(&self.backgrounds),
-            tables: sparse(&self.tables),
-            maps: sparse(&self.maps),
-            marks: sparse(&self.marks),
-            inline_maths: self
-                .inline_maths
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| !m.is_empty())
-                .map(|(i, m)| (i, m.clone()))
-                .collect(),
-        })
-    }
-
     /// Room for `n` rows in every channel up front. The row count is known, and growing by
     /// doubling left a 66,000-row note holding slots for 131,072 rows (about 450 bytes a slot).
     /// ksic patch.
@@ -7822,55 +7790,41 @@ fn same_raster(
 struct DocCache {
     key: DocKey,
     probes: Vec<Probe>,
-    shaped: PackedDoc,
+    shaped: Frame,
 }
 
-/// A [`ShapedDoc`] with its mostly-empty per-row slots stored sparsely.
-struct PackedDoc {
-    provisional: Option<Pixels>,
-    rows: usize,
+/// Per-row right-to-left layouts from one shaping: empty when no row has any RTL text.
+type RtlRows = Vec<Option<(bool, Vec<gpui_bidi::paragraph::Row>)>>;
+
+/// One shaping, frozen: the per-row channels and what every frame derives from them (row tops,
+/// insets, row flags), each behind an `Rc`, so the cross-frame cache, the prepaint state and the
+/// editor's committed copy share one allocation. ksic patch (M61-017): a frame that reused the
+/// shaping rebuilt about a dozen vectors of every row (14 MB on a 66,000-row note), and a sparse
+/// cache copy had to be unpacked into dense rows on every hit.
+#[derive(Clone, Default)]
+struct Frame {
     wrapped: std::rc::Rc<Lines>,
-    heights: Vec<Pixels>,
-    wrap_rows: Vec<usize>,
-    widgets: Vec<(usize, Box<Block>)>,
-    backgrounds: Vec<(usize, CodeBg)>,
-    tables: Vec<(usize, Box<TableRow>)>,
-    maps: Vec<(usize, std::rc::Rc<Vec<usize>>)>,
-    marks: Vec<(usize, LineMark)>,
-    inline_maths: Vec<(usize, Vec<InlineMath>)>,
-}
-
-impl PackedDoc {
-    fn unpack(&self) -> ShapedDoc {
-        fn dense<T: Clone>(rows: usize, sparse: &[(usize, T)]) -> Vec<Option<T>> {
-            let mut out = vec![None; rows];
-            for (i, v) in sparse {
-                out[*i] = Some(v.clone());
-            }
-            out
-        }
-        let mut inline_maths = vec![Vec::new(); self.rows];
-        for (i, m) in &self.inline_maths {
-            inline_maths[*i] = m.clone();
-        }
-        ShapedDoc {
-            wrapped: self.wrapped.clone(),
-            heights: self.heights.clone(),
-            widgets: dense(self.rows, &self.widgets),
-            backgrounds: dense(self.rows, &self.backgrounds),
-            tables: dense(self.rows, &self.tables),
-            maps: dense(self.rows, &self.maps),
-            marks: dense(self.rows, &self.marks),
-            inline_maths,
-            wrap_rows: self.wrap_rows.clone(),
-            rtl_rows: (0..self.rows).map(|_| None).collect(),
-            provisional: self.provisional,
-        }
-    }
+    heights: std::rc::Rc<Vec<Pixels>>,
+    widgets: std::rc::Rc<Vec<Option<Box<Block>>>>,
+    backgrounds: std::rc::Rc<Vec<Option<CodeBg>>>,
+    tables: std::rc::Rc<Vec<Option<Box<TableRow>>>>,
+    maps: std::rc::Rc<Vec<Option<std::rc::Rc<Vec<usize>>>>>,
+    marks: std::rc::Rc<Vec<Option<LineMark>>>,
+    inline_maths: std::rc::Rc<Vec<Vec<InlineMath>>>,
+    wrap_rows: std::rc::Rc<Vec<usize>>,
+    /// Each row's top (code-box pads and table gutters included), as prepaint lays them out.
+    tops: std::rc::Rc<Vec<Pixels>>,
+    /// The bottom of the last row, and the room a last table's add-row strip needs below it.
+    bottom: Pixels,
+    needed: Pixels,
+    insets: std::rc::Rc<Vec<Pixels>>,
+    widget_rows: std::rc::Rc<Vec<bool>>,
+    chip_rows: std::rc::Rc<Vec<Option<(SharedString, bool)>>>,
+    provisional: Option<Pixels>,
 }
 
 /// Rows below which a document is cheap enough to reshape each frame (a 2 KB note is about
-/// 130 rows; the cached copy is sparse, so it costs no measurable memory above this).
+/// 130 rows).
 const DOC_CACHE_MIN_ROWS: usize = 400;
 
 /// ksic patch: the per-row cache keys were SipHash (8% of a 1 MB note's typing frame). A
@@ -8034,7 +7988,7 @@ struct ShapeMemo {
     caret_row: Option<usize>,
     selection: (usize, usize),
     font_size: Pixels,
-    shaped: ShapedDoc,
+    shaped: (Frame, RtlRows),
 }
 
 /// `utf16` code units into `text`, as a byte offset — clamped to `text.len()`,

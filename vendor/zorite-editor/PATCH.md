@@ -94,3 +94,20 @@ https://github.com/packetThrower/zorite-editor
   top is exact. `prepaint` calls `window.request_animation_frame()` when the real viewport reaches past a
   provisional band. Tests: `app-ui` `shell::tests::shape_reuse::the_first_frame_of_a_large_note_measures_every_row`.
   Re-apply with the other deltas on a zorite bump.
+- **Shared frame, visible-row walks (M61-017).** A frame that reused the last shaping still rebuilt about a
+  dozen vectors of every row (unpacking the sparse cache copy, the measure's and prepaint's row tops, the
+  commit's insets, widget-row flags and chip rows) and walked every row for hitboxes and hover rects: 6.7 ms
+  of a 1 MB note's steady frame. `src/lib.rs`: `PackedDoc` and `ShapedDoc::pack` are gone; `Frame` holds the
+  per-row channels and the derived `tops`, `bottom`, `needed`, `insets`, `widget_rows` and `chip_rows`, each
+  behind an `Rc`; `DocCache::shaped` and `ShapeMemo::shaped` hold it, and the editor's committed
+  `line_tops`, `line_heights`, `wrap_rows`, `table_rows`, `widget_rows`, `offset_maps`, `line_insets` and
+  `chip_rows` become `Rc<Vec<_>>` (read-only outside the paint commit). `RtlRows` is empty when no row has
+  right-to-left text. `src/element.rs`: `ShapedDoc::freeze` derives the geometry once per shaping (the old
+  measure walk, `line_pads` included); `shape_for` returns `(Frame, RtlRows)` and a cache hit clones the
+  `Rc`s; `prepaint` computes a `near` band (one viewport above, two below, the link band) and the image,
+  checkbox, alert-fold, chip, heading, property-pill and gutter-grip loops walk only it (a code card that
+  starts above the band backs up to its top row); `image_grips` are keyed by row (paint looked them up by
+  the count of images painted, which did not match when an image sat above the viewport); `paint`'s row
+  loop starts at the first row its cull lets through, backed up to the start of a list run for the nesting
+  guides. Tests: `app-ui` `shell::tests::shape_reuse::a_reused_frame_commits_the_same_rows_as_a_fresh_shaping`.
+  Re-apply with the other deltas on a zorite bump.

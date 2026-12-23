@@ -5,6 +5,43 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 22 - 2026-12-23 (task M61-017): a big note holds 4-7 MB less once the steady frame stops rebuilding rows
+
+Host as Run 17. `open_note_memory`, release test profile (LTO off), `MALLOC_ARENA_MAX=1`, no `GLIBC_TUNABLES`; `main`
+954eb62 (second worktree) against this branch, alternating, 3 rounds each (the rows repeat to a few KiB):
+`KSIC_BENCH_SIZES=200000,1000000 [KSIC_BENCH_UNIQUE=1] <test binary> --ignored --exact shell::tests::open_perf::open_note_memory --nocapture`.
+
+| Note (RssAnon, KiB) | Before open | After open | Before close | After close |
+|---|---:|---:|---:|---:|
+| 1 MB, repeated block | +31,340 | **+27,448** (-12%) | +9,608 | +9,280 |
+| 1 MB, unique lines | +44,448 | **+37,872** (-15%) | +35,208 | +32,208 |
+| 200 KB, repeated block | +8,076 | +8,188 (+1.4%) | +5,116 | **+3,884** |
+| 200 KB, unique lines | +12,240 | +12,396 (+1.3%) | +12,240 | +12,396 |
+| Idle, 5 notes (`perf.sh 5`, fat LTO) | 9.3 MB | 9.3 MB | | |
+
+Why: every reuse frame allocated a dense copy of the shaping and the frame's per-row vectors and freed the old
+ones; the editor now keeps one shared dense copy (PERFORMANCE.md Run 32). The cache copy was sparse before, so a
+200 KB note keeps about 110 KiB more (dense rows held once instead of a sparse cache plus dense committed rows).
+The goal rows of M61-009 (200 KB +4 MB, 1 MB +20 MB) are still not met.
+
+### Static glibc thresholds, repeated (M61-017 asks for it)
+
+`GLIBC_TUNABLES=glibc.malloc.tcache_count=2:glibc.malloc.tcache_max=256:glibc.malloc.trim_threshold=131072:glibc.malloc.top_pad=0`
+against the app's own `tcache_count=2:tcache_max=256`, this branch, 3 rounds each:
+
+| | App tunables | + static thresholds |
+|---|---:|---:|
+| 1 MB repeated, open / after close | +27,380 / +9,228 KiB | **+21,828 / +4,080 KiB** |
+| 1 MB unique, open / after close | +40,484 / +34,820 KiB | +39,360 / +24,144 KiB |
+| 200 KB repeated, open / after close | +8,152 / +3,888 KiB | +5,280 / +1,324 KiB |
+| 1 MB steady frame | 0.745 ms | 0.739 ms (no change) |
+| 1 MB keystroke | 20.1 ms | **33.4 ms (+66%)** |
+| 200 KB keystroke | 4.33 ms | 6.73 ms (+55%) |
+
+Rejected again: the steady frame no longer pays (it allocates no row-sized vectors), but an edit still shapes and
+freezes every row, and with a static threshold those vectors are mmapped and faulted on every keystroke. Revisit
+after [M61-020](tasks/M61-020-incremental-shaping.md) (a keystroke proportional to the edit).
+
 ## Run 21 - 2026-12-20 (task M61-011): the browser build's renderer holds 110 MB less
 
 Chromium 158, headless with software WebGPU, same host and method as PERFORMANCE.md Run 29: the renderer process's `RssAnon`

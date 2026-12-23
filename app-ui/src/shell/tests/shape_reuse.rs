@@ -194,3 +194,40 @@ fn the_first_frame_of_a_large_note_measures_every_row(cx: &mut TestAppContext) {
     frames(cx, handle, 3);
     assert_eq!(first, tops(cx), "later frames move no row");
 }
+
+/// A reused frame shares the frozen shaping (row tops, insets, row flags) instead of
+/// rebuilding it (M61-017): what it commits must equal a fresh shaping of the same text,
+/// code-box pads, image row and headings included.
+#[gpui_kit::test]
+fn a_reused_frame_commits_the_same_rows_as_a_fresh_shaping(cx: &mut TestAppContext) {
+    let (handle, shell, _temp) = open_large(cx);
+    let editor = cx.update(|cx| active_editor(shell.read(cx)));
+    let text = cx.update(|cx| editor.read(cx).text().to_owned());
+    let probes = ["![](pic.png)", "let x = 1;", "# Heading 1150", "line 1199"]
+        .map(|s| text.find(s).expect("probe row"));
+    let rows = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let editor = editor.read(cx);
+            (
+                editor.row_layout(),
+                probes.map(|at| editor.bounds_for_offset(at)),
+            )
+        })
+    };
+    frames(cx, handle, 3);
+    let reused_before = reuse(cx, &shell);
+    frames(cx, handle, 1);
+    assert!(reuse(cx, &shell) > reused_before, "the frame reused the shaping");
+    let reused = rows(cx);
+    // Another text and back: the last frame shapes the same text from scratch (a new
+    // content generation cannot hit the cache).
+    for t in [format!("{text}x"), text.clone()] {
+        cx.update_window(handle, |_, _, cx| {
+            editor.update(cx, |state, cx| state.set_text(t, cx));
+        })
+        .expect("set text");
+        frames(cx, handle, 1);
+    }
+    assert!(!reused.0.is_empty());
+    assert_eq!(reused, rows(cx));
+}

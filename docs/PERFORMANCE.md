@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 30 is the
+Append-only record of measured performance work, the newest runs first (Run 32 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -53,6 +53,49 @@ Surfaces with a recorded budget that has no script yet (they need a vault fixtur
 50,000-note Garden carry (25 ms, not met, M61-028), a 50,000-shape drawing frame (40 ms, not met, M61-029), the calendar
 load and reminder poll (Run 27: 10 and 4 ms at 330 files), the first index (Run 26) and the PDF open (Run 28). Their
 probes stay `#[ignore]`d in the tree; the commands are in their runs.
+
+## Run 32 - 2026-12-23 (task M61-017): a big note's steady frame stops rebuilding every row
+
+Host as Run 24 (shared with other agents' builds during the run, so before and after were interleaved).
+Headless `#[gpui_kit::test]` probes, release test profile (LTO off), `MALLOC_ARENA_MAX=1`, no `GLIBC_TUNABLES`;
+`main` 954eb62 in a second worktree (`codename-sic-m17base`, same probe file) against this branch, A and B
+alternating, 5 rounds, medians (min-max):
+
+```
+KSIC_BENCH_SIZES=20000,200000,1000000 <test binary> --ignored --exact shell::tests::open_perf::open_note_cost --nocapture
+KSIC_BENCH_SIZES=20000,200000,1000000 <test binary> --ignored --exact shell::tests::open_perf::typing_frame_cost --nocapture
+```
+
+| Mixed-Markdown note | Before | After | Change |
+|---|---:|---:|---:|
+| 1 MB, steady frame | 6.70 ms (6.60-6.79) | **0.77 ms** (0.76-0.79) | **-88%** |
+| 1 MB, keystroke (edit and frame) | 23.8 ms (23.4-24.0) | **20.2 ms** (19.7-20.8) | -15% |
+| 1 MB, load and editor | 30.8 ms (27.9-34.5) | 25.9 ms (25.0-27.0) | -16% |
+| 1 MB, first frame | 28.3 ms (27.8-28.9) | 26.0 ms (25.9-26.9) | -8% |
+| 200 KB, steady frame | 1.34 ms (1.32-1.47) | **0.69 ms** (0.68-0.72) | -48% |
+| 200 KB, keystroke | 4.76 ms (4.68-5.02) | **4.28 ms** (4.20-4.54) | -10% |
+| 200 KB, load and editor / first frame | 7.42 / 5.52 ms | 6.65 / 5.59 ms | -10% / noise |
+| 20 KB, steady frame / keystroke | 0.70 / 1.07 ms | 0.62 / 1.01 ms | -11% / -5% |
+
+`scripts/budget.sh probes` (LTO off, 16 codegen units): keystroke 20 KB 1.38 ms, 200 KB 6.26 ms (Run 31: 1.46 /
+6.84), Garden carry 3.05 ms; every budget met. `scripts/perf.sh 5` (fat LTO): 38 ms to first frame (raw 68 37 37 38
+42), `RssAnon` 9.3 MB, 77.4 MB resident, 21 threads, CPU in the first 6 s 60 ms (budget 65; Run 25 noted the same
+50/60 spread), 6 wake-ups a second: idle does not open a note and did not move.
+
+Where it went (timing marks inside the editor's element, one-off, removed; `perf` cannot open events on this host
+even for `cpu-clock:u`): a 1 MB steady frame spent 1,190 us unpacking the cached shaping into dense rows, 420 us in
+the measure's row-top walk, 1,520 us in prepaint (row tops again and hitbox and hover loops over all 66,000 rows,
+the heading loop reading each row's source), 420 us in paint's row walk (list guides before the cull) and 320 us
+building the commit's per-row vectors. After: about 40 us in all. Two changes in `vendor/zorite-editor`
+(`PATCH.md`, "Shared frame, visible-row walks"), each measured on top of the one before (1 MB steady, one run of
+20 frames): a shared `Frame` behind `Rc`s 6.15 -> 2.36 ms; hitbox, hover and paint loops over the visible band
+only 2.36 -> 0.63 ms. heaptrack (difference of 10 and 210 steady frames, allocation calls per frame): the
+editor's reuse path and measure made 19 calls per frame (one per row-sized vector), now 0; the remaining
+editor-side calls are per element, not per row (link scan of the visible rows: 8).
+
+The keystroke gains less: an edit still shapes every row (`shape_document`), the next task
+([M61-020](tasks/M61-020-incremental-shaping.md)). Static glibc thresholds (RAM.md Run 22) were tried again and
+still cost that keystroke 65%.
 
 ## Run 31 - 2026-12-20 (task M63-006): 0.1.6-preview re-measured
 

@@ -102,7 +102,7 @@ AMD GPU with Vulkan, warm shader cache, median of 5):
 | CPU at idle | under 0.2% | **under 0.1%**, 6 wake-ups a second |
 
 Big notes stay quick (release, steady frame and one typed character): a 20 KB note repaints in
-0.8 ms and takes 1.1 ms per keystroke, 200 KB in 1.5 / 4.8 ms, 1 MB in 6.7 / 24 ms. The Garden lays out
+0.6 ms and takes 1.0 ms per keystroke, 200 KB in 0.7 / 4.3 ms, 1 MB in 0.8 / 20 ms. The Garden lays out
 5,000 notes in 6 ms, off the UI thread. A cold shader cache makes the first launch slower (about 120 ms).
 Other GPUs and operating systems are not measured yet.
 

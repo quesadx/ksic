@@ -49,6 +49,8 @@ new `todo` task.
    [M61-019](tasks/M61-019-cpu-raster-prototype.md) (binary text order, driver-free renderer), and
    [D-0074](decisions/0074-trim-the-heap-after-large-notes.md) (`proposed`: one `unsafe` `malloc_trim`)
    waiting for the user.
+   **M61-017 done** (2026-12-23, PERFORMANCE.md Run 32, RAM.md Run 22): a 1 MB note's steady frame 6.7 -> 0.8 ms,
+   its keystroke 23.8 -> 20.2 ms, its memory -12 to -15%; [M61-020](tasks/M61-020-incremental-shaping.md) is unblocked.
 3. [M61-002](tasks/M61-002-daily-use-paths.md) — **done, partly**: the first index is -50% (5,000 notes) / -30% (50,000:
    67 s), a watcher batch -50%, a no-change rescan -28% (one `INSERT OR REPLACE` was 3.7 s of 5.8 s); the editor
    (linear in the note, no hot spot) and search did not move, the tree and tabs are under a frame at 50,000 notes.

@@ -65,11 +65,16 @@ fn open_note_cost(cx: &mut TestAppContext) {
                 window.render_frame(cx);
                 first.push(t.elapsed());
                 window.render_frame(cx);
+                // `KSIC_BENCH_STEADY=500`: more steady frames, so a profile is mostly them.
+                let n: u32 = std::env::var("KSIC_BENCH_STEADY")
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(5);
                 let t = Instant::now();
-                for _ in 0..5 {
+                for _ in 0..n {
                     window.render_frame(cx);
                 }
-                steady.push(t.elapsed() / 5);
+                steady.push(t.elapsed() / n);
                 shell.update(cx, |shell, cx| {
                     if let Some(index) = shell.tab_index(&path) {
                         shell.remove_tab(index, window, cx);
