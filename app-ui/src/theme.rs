@@ -183,11 +183,31 @@ pub(crate) fn syntax_style(cx: &App) -> zorite_editor::SyntaxStyle {
         popover_bg: colors.popover,
         popover_border: colors.border,
         popover_fg: colors.popover_foreground,
-        popover_hover: soft(colors.accent),
+        // The editor's menus highlight a row as the top-bar and kit menus do.
+        popover_hover: colors.list_active,
         popover_divider: colors.border,
         popover_danger: colors.danger,
         mono: font(theme.mono_font_family.clone()),
         property_icon: None,
+        chrome_icons: Some(chrome_icons()),
+    }
+}
+
+/// The Lucide icons the Live editor's menus and fold chevrons draw (M66-002), in place
+/// of its Unicode glyphs. The check, chevrons, x and ellipsis are the kit's own; the
+/// format bar's five are bundled in `assets/icons`.
+fn chrome_icons() -> zorite_editor::ChromeIcons {
+    zorite_editor::ChromeIcons {
+        check: "icons/check.svg".into(),
+        chevron_right: "icons/chevron-right.svg".into(),
+        chevron_down: "icons/chevron-down.svg".into(),
+        clear: "icons/close.svg".into(),
+        more: "icons/ellipsis.svg".into(),
+        bold: "icons/bold.svg".into(),
+        italic: "icons/italic.svg".into(),
+        underline: "icons/underline.svg".into(),
+        strike: "icons/strikethrough.svg".into(),
+        code: "icons/code.svg".into(),
     }
 }
 

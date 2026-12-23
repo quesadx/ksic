@@ -83,6 +83,31 @@ pub struct SyntaxStyle {
     /// in the property panel. Host-provided (asset path through the host's
     /// `AssetSource`) so the crate stays asset-agnostic; `None` = no icons.
     pub property_icon: Option<PropertyIconFn>,
+    /// ksic patch (M66-002): SVG asset paths for the editor's chrome icons (menus and fold
+    /// chevrons), resolved through the host's `AssetSource`. `None` keeps upstream's glyphs
+    /// (`✓`, `▸`, `▾`, `✕`, `…`) and the lettered format bar, so the crate stays asset-free.
+    pub chrome_icons: Option<ChromeIcons>,
+}
+
+/// ksic patch (M66-002): the icons the editor's chrome draws, as host asset paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChromeIcons {
+    /// A checked menu row's mark.
+    pub check: SharedString,
+    /// A row that opens a submenu (Turn into), and a folded heading or callout.
+    pub chevron_right: SharedString,
+    /// An open heading or callout fold.
+    pub chevron_down: SharedString,
+    /// The colour rows' "no colour" cell.
+    pub clear: SharedString,
+    /// The colour rows' "pick a colour" cell.
+    pub more: SharedString,
+    /// The selection menu's format bar.
+    pub bold: SharedString,
+    pub italic: SharedString,
+    pub underline: SharedString,
+    pub strike: SharedString,
+    pub code: SharedString,
 }
 
 impl Style {
@@ -3025,6 +3050,7 @@ pub(crate) mod tests {
             popover_danger: c,
             mono: gpui::font("monospace"),
             property_icon: None,
+            chrome_icons: None,
         }
     }
 

@@ -41,18 +41,24 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, PathBuilder, Pixels,
     Point, Render, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Style,
     Styled, Subscription, Task, TextRun, UTF16Selection, Window, WrappedLine, actions, div, fill,
-    hsla, point, px, relative, rgb, rgba, size,
+    hsla, point, px, relative, rems, rgba, size,
 };
+// ksic patch (M66-002): `.when` for the menus.
+use gpui::prelude::FluentBuilder as _;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod markdown_syntax;
-pub use markdown_syntax::{AlertIcons, MathAlign, PropertyIconFn, SyntaxStyle};
+pub use markdown_syntax::{AlertIcons, ChromeIcons, MathAlign, PropertyIconFn, SyntaxStyle};
 
 mod tables;
 use tables::*;
 
 mod element;
 use element::*;
+
+// ksic patch (M66-002): the one chrome every editor menu draws with.
+mod menu_chrome;
+use menu_chrome::MenuChrome;
 
 /// Key context the editing actions are scoped to (so they only fire while an
 /// editor is focused).
@@ -2963,12 +2969,14 @@ impl EditorState {
 
     /// One swatch row of the selection menu: `Text` draws an "A" in each
     /// color, `Highlight` a filled box (first the theme tint — the plain
-    /// `==…==`); then clear (✕) and custom color (…, → `PickColor`).
+    /// `==…==`); then clear and custom color (→ `PickColor`).
+    ///
+    /// ksic patch (M66-002): square 24px cells on the menu's chrome; clear and custom
+    /// color take the host's icons (upstream: `✕` and `…`).
     fn color_row(
         kind: ColorKind,
         mark_bg: Option<Hsla>,
-        border: Hsla,
-        hover: Hsla,
+        chrome: &MenuChrome,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let colors: &[u32] = match kind {
@@ -2979,12 +2987,12 @@ impl EditorState {
             ColorKind::Text => "menu-text-color",
             ColorKind::Highlight => "menu-highlight",
         };
+        let hover = chrome.hover;
+        let border = chrome.border;
         let cell = move |id: (&'static str, usize)| {
             div()
                 .id(id)
-                .w(px(22.))
-                .h(px(22.))
-                .rounded(px(4.))
+                .size(gpui::rems(menu_chrome::ROW))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2993,20 +3001,26 @@ impl EditorState {
         };
         let box_swatch = move |fill: Hsla| {
             div()
-                .w(px(14.))
-                .h(px(14.))
-                .rounded(px(3.))
+                .size(gpui::rems(menu_chrome::ICON))
                 .bg(fill)
                 .border_1()
                 .border_color(border)
         };
+        // The clear and custom-color cells: the host's icons, else upstream's glyphs.
+        let action = |path: Option<SharedString>, glyph: &'static str| -> gpui::AnyElement {
+            match path {
+                Some(path) => chrome
+                    .icon(path, menu_chrome::ICON, chrome.fg)
+                    .into_any_element(),
+                None => div().text_size(px(12.)).child(glyph).into_any_element(),
+            }
+        };
+        let icons = chrome.icons.as_ref();
         let mut row = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(2.))
-            .px(px(6.))
-            .py(px(3.));
+            .px(gpui::rems(menu_chrome::PAD));
         if let Some(bg) = mark_bg {
             row = row.child(cell((tag, 100)).child(box_swatch(bg)).on_mouse_down(
                 MouseButton::Left,
@@ -3023,7 +3037,7 @@ impl EditorState {
                 ColorKind::Text => div()
                     .text_color(fill)
                     .font_weight(FontWeight::BOLD)
-                    .text_size(px(14.))
+                    .text_size(gpui::rems(menu_chrome::TEXT))
                     .child("A"),
                 ColorKind::Highlight => box_swatch(fill),
             };
@@ -3038,8 +3052,7 @@ impl EditorState {
         }
         row.child(
             cell((tag, 200))
-                .text_size(px(12.))
-                .child("\u{2715}")
+                .child(action(icons.map(|i| i.clear.clone()), "\u{2715}"))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |editor, _: &MouseDownEvent, _, cx| {
@@ -3051,8 +3064,7 @@ impl EditorState {
         )
         .child(
             cell((tag, 201))
-                .text_size(px(12.))
-                .child("\u{2026}")
+                .child(action(icons.map(|i| i.more.clone()), "\u{2026}"))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |editor, _: &MouseDownEvent, _, cx| {
@@ -3691,6 +3703,44 @@ impl EditorState {
         self.property_block_at(row)
     }
 
+    /// A press on a table's add-row "+" (the row handle's upper half or the strip below
+    /// the table) adds a row below that row, keeping the caret where it was; a press on
+    /// the row handle's "−" deletes the row. True when the press was one of these.
+    ///
+    /// ksic patch (M66-002): factored out of `on_mouse_down` so the window-level listener
+    /// for the part of the row handle outside the editor's bounds takes the same path.
+    pub(crate) fn press_table_row_handle(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(row) = self.table_add_row_at(position) {
+            let keep = self.caret_table_cell_pos();
+            if let Some(off) = self.cell_start_offset(row, 0) {
+                self.selected_range = off..off;
+                self.insert_table_row(true, cx);
+            }
+            if let Some((r, c, ic)) = keep {
+                let caret = self.caret_pos_for_cell(r, c, ic);
+                self.selected_range = caret..caret;
+                cx.notify();
+            }
+            return true;
+        }
+        // A press on a row delete "−" handle removes that row (seat the caret in it,
+        // then reuse the caret-driven delete API).
+        if let Some((rect, row)) = self.table_row_del
+            && rect.contains(&position)
+        {
+            if let Some(off) = self.cell_start_offset(row, 0) {
+                self.selected_range = off..off;
+                self.delete_table_row(cx);
+            }
+            return true;
+        }
+        false
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -3938,17 +3988,9 @@ impl EditorState {
         // The insert APIs are caret-driven, so seat the caret in the table to target
         // them — but capture the user's cell first and restore it after, so the
         // caret stays put instead of following the new row/column.
-        if let Some(row) = self.table_add_row_at(event.position) {
-            let keep = self.caret_table_cell_pos();
-            if let Some(off) = self.cell_start_offset(row, 0) {
-                self.selected_range = off..off;
-                self.insert_table_row(true, cx);
-            }
-            if let Some((r, c, ic)) = keep {
-                let caret = self.caret_pos_for_cell(r, c, ic);
-                self.selected_range = caret..caret;
-                cx.notify();
-            }
+        // ksic patch (M66-002): the row presses live in `press_table_row_handle`, which
+        // the window-level listener for the handle's outer half calls too.
+        if self.press_table_row_handle(event.position, cx) {
             return;
         }
         if let Some((row, col)) = self.table_add_col_at(event.position) {
@@ -3964,17 +4006,8 @@ impl EditorState {
             }
             return;
         }
-        // A press on a row/column delete "−" handle removes that row/column (seat
-        // the caret in it, then reuse the caret-driven delete APIs).
-        if let Some((rect, row)) = self.table_row_del
-            && rect.contains(&event.position)
-        {
-            if let Some(off) = self.cell_start_offset(row, 0) {
-                self.selected_range = off..off;
-                self.delete_table_row(cx);
-            }
-            return;
-        }
+        // A press on a column delete "−" handle removes that column (seat the caret
+        // in it, then reuse the caret-driven delete APIs); rows went above.
         if let Some((rect, row, col)) = self.table_col_del
             && rect.contains(&event.position)
         {
@@ -5884,6 +5917,8 @@ impl EventEmitter<EditorEvent> for EditorState {}
 
 impl Render for EditorState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // ksic patch (M66-002): the menus are sized in rem; their scroll math needs px.
+        let rem = f32::from(window.rem_size());
         // sic patch: the caret is steady in upstream 0.11.13. Blink it while the
         // editor is focused and reset to the visible phase on every edit or caret
         // move, like a native text field.
@@ -5984,15 +6019,10 @@ impl Render for EditorState {
                     turn_into: menu_turn_into,
                 } = menu;
                 let count = suggestions.len();
-                // Menu chrome from the host's theme (fallbacks match the former
-                // hardcoded dark menu when no markdown style is set).
-                let st = self.markdown_style.as_ref();
-                let menu_bg = st.map_or(rgb(0x26262b).into(), |s| s.popover_bg);
-                let menu_border = st.map_or(rgb(0x45454c).into(), |s| s.popover_border);
-                let menu_fg = st.map_or(rgb(0xe6e6e6).into(), |s| s.popover_fg);
-                let hover = st.map_or(rgba(0x2f6fd628).into(), |s| s.popover_hover);
-                let mut thumb_c = st.map_or(rgba(0xffffff66).into(), |s| s.marker);
-                thumb_c.a = 0.5;
+                // ksic patch (M66-002): one chrome for every editor menu (`menu_chrome`):
+                // 24px rows, a 12px inset, square, no shadow, the host's colours and icons.
+                let chrome = MenuChrome::new(self.markdown_style.as_ref());
+                let hover = chrome.hover;
                 // Collected eagerly (not a lazy iterator) so `cx` is only
                 // borrowed here and stays free for the menu's own listeners below.
                 let rows: Vec<_> = suggestions
@@ -6001,19 +6031,10 @@ impl Render for EditorState {
                     .map(|(i, sugg)| {
                         let range = range.clone();
                         let replacement = sugg.to_string();
-                        div()
-                            // A stable per-row id so gpui tracks hover state and
-                            // repaints as the pointer moves between rows. Without
-                            // an id, the hover style only shows on a forced
-                            // repaint (e.g. while scrolling).
-                            .id(("suggestion-row", i))
-                            // Don't let the scroll container's max-height squeeze
-                            // the rows; they keep their height and overflow.
-                            .flex_shrink_0()
-                            .px(px(10.))
-                            .py(px(3.))
-                            // Highlight the row under the pointer.
-                            .hover(move |s| s.bg(hover))
+                        // A stable per-row id so gpui tracks hover state and
+                        // repaints as the pointer moves between rows.
+                        chrome
+                            .row(("suggestion-row", i))
                             .child(sugg)
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -6031,42 +6052,30 @@ impl Render for EditorState {
                             )
                     })
                     .collect();
-                // A thin scrollbar thumb, shown when the list overflows ~6 rows
+                // A thin scrollbar thumb, shown when the list overflows seven rows
                 // so the scroll affordance is visible. Sized from the row count
                 // (known now) and positioned from the live scroll offset — a
                 // wheel scroll calls window.refresh(), which re-renders this.
-                const ROW_H: f32 = 24.0;
-                const PAD: f32 = 4.0;
-                const MAX_H: f32 = 180.0;
-                let rows_h = count as f32 * ROW_H;
-                let view_h = MAX_H - 2.0 * PAD;
+                let row_h = menu_chrome::ROW * rem;
+                let pad = menu_chrome::PAD * rem;
+                let max_h = 7.0 * row_h + 2.0 * pad;
+                let rows_h = count as f32 * row_h;
+                let view_h = max_h - 2.0 * pad;
                 let thumb = (rows_h > view_h).then(|| {
                     let scrolled = (-f32::from(scroll.offset().y)).clamp(0.0, rows_h - view_h);
-                    let thumb_h = (view_h * view_h / rows_h).max(24.0);
-                    let thumb_top = PAD + scrolled / (rows_h - view_h) * (view_h - thumb_h);
-                    div()
-                        .absolute()
-                        .top(px(thumb_top))
-                        .right(px(2.))
-                        .w(px(6.))
-                        .h(px(thumb_h))
-                        .rounded(px(3.))
-                        .bg(thumb_c)
+                    let thumb_h = (view_h * view_h / rows_h).max(row_h);
+                    chrome.thumb(
+                        pad + scrolled / (rows_h - view_h) * (view_h - thumb_h),
+                        thumb_h,
+                    )
                 });
 
                 // Cut / Copy need a selection; Paste always applies (the caret
                 // was seated at the click when it landed outside the selection).
                 let has_sel = !self.selected_range.is_empty();
-                let clip_item = |id: &'static str, label: SharedString| {
-                    div()
-                        .id(id)
-                        .flex_shrink_0()
-                        .px(px(10.))
-                        .py(px(3.))
-                        .hover(move |s| s.bg(hover))
-                        .child(label)
-                };
-                let mut clipboard = div().flex().flex_col().py(px(4.));
+                let clip_item =
+                    |id: &'static str, label: SharedString| chrome.row(id).child(label);
+                let mut clipboard = div().flex().flex_col().py(rems(menu_chrome::PAD));
                 if has_sel {
                     clipboard = clipboard
                         .child(
@@ -6116,31 +6125,40 @@ impl Render for EditorState {
                 );
 
                 // Inline-format bar (Cditor-style): with a selection, a strip of
-                // B / I / S / <> buttons across the menu's top — each toggles its
-                // markdown wrap on the selection and closes the menu.
+                // bold / italic / underline / strike / code cells across the menu's
+                // top — each toggles its markdown wrap on the selection and closes the
+                // menu. Square cells with the host's icons, or upstream's letters.
                 let fmt_btn = |id: &'static str| {
                     div()
                         .id(id)
-                        .w(px(28.))
-                        .h(px(24.))
-                        .rounded(px(4.))
+                        .w(rems(1.75))
+                        .h(rems(menu_chrome::ROW))
                         .flex()
                         .items_center()
                         .justify_center()
                         .hover(move |s| s.bg(hover))
                 };
+                let icons = chrome.icons.clone();
+                let fmt_icon = |path: Option<SharedString>, letter: &'static str| -> gpui::AnyElement {
+                    match path {
+                        Some(path) => chrome
+                            .icon(path, menu_chrome::ICON, chrome.fg)
+                            .into_any_element(),
+                        None => div().child(letter).into_any_element(),
+                    }
+                };
                 let format_bar = has_sel.then(|| {
+                    let lettered = icons.is_none();
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(2.))
-                        .px(px(6.))
-                        .py(px(4.))
+                        .px(rems(menu_chrome::PAD))
+                        .py(rems(menu_chrome::PAD))
                         .child(
                             fmt_btn("menu-fmt-bold")
-                                .font_weight(FontWeight::BOLD)
-                                .child("B")
+                                .when(lettered, |b| b.font_weight(FontWeight::BOLD))
+                                .child(fmt_icon(icons.as_ref().map(|i| i.bold.clone()), "B"))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|editor, _: &MouseDownEvent, window, cx| {
@@ -6152,8 +6170,8 @@ impl Render for EditorState {
                         )
                         .child(
                             fmt_btn("menu-fmt-italic")
-                                .italic()
-                                .child("I")
+                                .when(lettered, |b| b.italic())
+                                .child(fmt_icon(icons.as_ref().map(|i| i.italic.clone()), "I"))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|editor, _: &MouseDownEvent, window, cx| {
@@ -6165,8 +6183,11 @@ impl Render for EditorState {
                         )
                         .child(
                             fmt_btn("menu-fmt-underline")
-                                .underline()
-                                .child("U")
+                                .when(lettered, |b| b.underline())
+                                .child(fmt_icon(
+                                    icons.as_ref().map(|i| i.underline.clone()),
+                                    "U",
+                                ))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|editor, _: &MouseDownEvent, window, cx| {
@@ -6178,8 +6199,8 @@ impl Render for EditorState {
                         )
                         .child(
                             fmt_btn("menu-fmt-strike")
-                                .line_through()
-                                .child("S")
+                                .when(lettered, |b| b.line_through())
+                                .child(fmt_icon(icons.as_ref().map(|i| i.strike.clone()), "S"))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|editor, _: &MouseDownEvent, window, cx| {
@@ -6191,14 +6212,16 @@ impl Render for EditorState {
                         )
                         .child(
                             fmt_btn("menu-fmt-code")
-                                .font_family(
-                                    self.markdown_style
-                                        .as_ref()
-                                        .map(|s| s.mono.family.clone())
-                                        .unwrap_or_else(|| "monospace".into()),
-                                )
-                                .text_size(px(12.))
-                                .child("<>")
+                                .when(lettered, |b| {
+                                    b.font_family(
+                                        self.markdown_style
+                                            .as_ref()
+                                            .map(|s| s.mono.family.clone())
+                                            .unwrap_or_else(|| "monospace".into()),
+                                    )
+                                    .text_size(px(12.))
+                                })
+                                .child(fmt_icon(icons.as_ref().map(|i| i.code.clone()), "<>"))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|editor, _: &MouseDownEvent, window, cx| {
@@ -6212,23 +6235,19 @@ impl Render for EditorState {
 
                 // Color swatches under the format bar: text colors, then
                 // highlights (theme tint first, then colored `<mark>`s).
-                let mark_bg = st.map_or(rgba(0xFFD60066).into(), |s| s.mark_bg);
+                let mark_bg = self
+                    .markdown_style
+                    .as_ref()
+                    .map_or(rgba(0xFFD60066).into(), |s| s.mark_bg);
                 let color_rows = has_sel.then(|| {
                     div()
                         .flex()
                         .flex_col()
-                        .child(Self::color_row(
-                            ColorKind::Text,
-                            None,
-                            menu_border,
-                            hover,
-                            cx,
-                        ))
+                        .child(Self::color_row(ColorKind::Text, None, &chrome, cx))
                         .child(Self::color_row(
                             ColorKind::Highlight,
                             Some(mark_bg),
-                            menu_border,
-                            hover,
+                            &chrome,
                             cx,
                         ))
                 });
@@ -6237,19 +6256,10 @@ impl Render for EditorState {
                 // hover opens a kind-list flyout beside the menu, the caret
                 // block's current kind checked.
                 let cur_kind = self.block_kind_at(self.row_col(self.selected_range.start).0);
-                let turn_row = div()
-                    .id("menu-turn-into")
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .py(px(3.))
-                    .hover(move |s| s.bg(hover))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(self.labels.turn_into.clone())
-                    .child(div().text_size(px(10.)).child("\u{25b8}"))
+                let turn_row = chrome
+                    .row("menu-turn-into")
+                    .child(div().flex_1().child(self.labels.turn_into.clone()))
+                    .child(chrome.submenu_mark())
                     .on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
                         if *hovered
                             && let Some(m) = editor.menu.as_mut()
@@ -6261,12 +6271,8 @@ impl Render for EditorState {
                     }));
                 // sic patch: a host-handled "Insert math block" row under "Turn into";
                 // hovering it closes the Turn-into flyout.
-                let insert_math_row = div()
-                    .id("menu-insert-math")
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .py(px(3.))
-                    .hover(move |s| s.bg(hover))
+                let insert_math_row = chrome
+                    .row("menu-insert-math")
                     .child(self.labels.insert_math_block.clone())
                     .on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
                         if *hovered
@@ -6285,12 +6291,8 @@ impl Render for EditorState {
                         }),
                     );
                 // sic patch: the sibling row that asks the host for an event reference.
-                let insert_event_row = div()
-                    .id("menu-insert-event")
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .py(px(3.))
-                    .hover(move |s| s.bg(hover))
+                let insert_event_row = chrome
+                    .row("menu-insert-event")
                     .child(self.labels.insert_event.clone())
                     .on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
                         if *hovered
@@ -6314,22 +6316,9 @@ impl Render for EditorState {
                         .iter()
                         .enumerate()
                         .map(|(i, &k)| {
-                            let checked = k == cur_kind;
-                            div()
-                                .id(("turn-kind", i))
-                                .flex_shrink_0()
-                                .px(px(10.))
-                                .py(px(3.))
-                                .hover(move |s| s.bg(hover))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(div().w(px(12.)).flex_shrink_0().child(if checked {
-                                    "\u{2713}"
-                                } else {
-                                    ""
-                                }))
+                            chrome
+                                .row(("turn-kind", i))
+                                .child(chrome.check_slot(k == cur_kind, chrome.fg))
                                 .child(k.label(&turn_labels))
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -6343,25 +6332,18 @@ impl Render for EditorState {
                         .collect();
                     // An absolute sibling of the (overflow-clipped) menu box —
                     // out of flow, so it can't inflate the anchored bounds and
-                    // re-trigger the window snap (the slash-flyout lesson).
-                    div()
+                    // re-trigger the window snap (the slash-flyout lesson). It sits
+                    // flush on the menu's edge, the two borders one seam.
+                    chrome
+                        .panel()
                         .absolute()
                         .left(gpui::relative(1.))
                         .bottom(px(0.))
-                        .ml(px(2.))
-                        .occlude()
-                        .min_w(px(140.))
-                        .cursor(CursorStyle::Arrow)
-                        .bg(menu_bg)
-                        .border_1()
-                        .border_color(menu_border)
-                        .rounded(px(6.))
-                        .shadow_md()
-                        .text_color(menu_fg)
-                        .text_size(px(13.))
+                        .ml(px(-1.))
+                        .min_w(rems(9.))
                         .flex()
                         .flex_col()
-                        .py(px(4.))
+                        .py(rems(menu_chrome::PAD))
                         .children(rows)
                 });
 
@@ -6371,22 +6353,12 @@ impl Render for EditorState {
                 gpui::deferred(
                     gpui::anchored().position(anchor).snap_to_window().child(
                         div().relative().children(turn_flyout).child(
-                            div()
+                            chrome
+                                .panel()
                                 .relative()
-                                .occlude()
-                                .min_w(px(150.))
-                                // Override the editor's I-beam — the menu is a normal
-                                // pointer surface (children inherit this hitbox's cursor).
-                                .cursor(CursorStyle::Arrow)
-                                .bg(menu_bg)
-                                .border_1()
-                                .border_color(menu_border)
-                                .rounded(px(6.))
-                                .shadow_md()
-                                // Clip rows + thumb to the rounded box.
+                                .min_w(rems(9.5))
+                                // Clip rows + thumb to the box.
                                 .overflow_hidden()
-                                .text_color(menu_fg)
-                                .text_size(px(13.))
                                 // A click anywhere outside the menu dismisses it.
                                 .on_mouse_down_out(cx.listener(
                                     |editor, _: &MouseDownEvent, _, cx| {
@@ -6396,27 +6368,27 @@ impl Render for EditorState {
                                 ))
                                 .children(format_bar)
                                 .children(color_rows)
-                                .children(has_sel.then(|| div().h(px(1.)).bg(menu_border)))
+                                .children(has_sel.then(|| chrome.rule()))
                                 .children((count > 0).then(|| {
-                                    // The scroll viewport: shows ~6 rows, the rest scroll.
+                                    // The scroll viewport: shows seven rows, the rest scroll.
                                     div()
                                         .id("suggestion-menu")
-                                        .max_h(px(MAX_H))
+                                        .max_h(px(max_h))
                                         .overflow_y_scroll()
                                         .track_scroll(&scroll)
                                         .flex()
                                         .flex_col()
-                                        .py(px(PAD))
+                                        .py(px(pad))
                                         .children(rows)
                                 }))
-                                .children((count > 0).then(|| div().h(px(1.)).bg(menu_border)))
+                                .children((count > 0).then(|| chrome.rule()))
                                 .child(clipboard)
-                                .child(div().h(px(1.)).bg(menu_border))
+                                .child(chrome.rule())
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .py(px(4.))
+                                        .py(rems(menu_chrome::PAD))
                                         .child(turn_row)
                                         .child(insert_math_row)
                                         .child(insert_event_row),
@@ -6429,23 +6401,16 @@ impl Render for EditorState {
             // The table right-click menu (Word-style row/column editing), anchored
             // at the click; each row runs its action on the caret's table cell.
             .children(self.table_menu.map(|anchor| {
-                // Menu chrome from the host's theme (fallbacks match the former
-                // hardcoded dark menu when no markdown style is set).
-                let st = self.markdown_style.as_ref();
-                let menu_bg = st.map_or(rgb(0x26262b).into(), |s| s.popover_bg);
-                let menu_border = st.map_or(rgb(0x45454c).into(), |s| s.popover_border);
-                let menu_fg = st.map_or(rgb(0xe6e6e6).into(), |s| s.popover_fg);
-                let hover = st.map_or(rgba(0x2f6fd628).into(), |s| s.popover_hover);
-                let divider = st.map_or(rgba(0xffffff2e).into(), |s| s.popover_divider);
-                let mut thumb_c = st.map_or(rgba(0xffffff66).into(), |s| s.marker);
-                thumb_c.a = 0.5;
-                const ROW_H: f32 = 24.0;
-                const DIV_H: f32 = 9.0;
-                const PAD: f32 = 4.0;
-                const MAX_H: f32 = 480.0;
-                // Cditor-style grouped rows: a glyph column, a checkmark on the
-                // current align/style, and the destructive group in red.
-                let danger = st.map_or(rgb(0xE5484D).into(), |s| s.popover_danger);
+                // ksic patch (M66-002): the shared menu chrome. Grouped rows with a
+                // leading check slot (the current align and style), the destructive
+                // group in the danger colour, and no glyph column (upstream: a column of
+                // Unicode arrows and boxes, ksic's menus carry text only).
+                let chrome = MenuChrome::new(self.markdown_style.as_ref());
+                let row_h = menu_chrome::ROW * rem;
+                let pad = menu_chrome::PAD * rem;
+                // A separator is the 1px rule with a PAD margin above and below.
+                let div_h = 1.0 + 2.0 * pad;
+                let max_h = 20.0 * row_h + 2.0 * pad;
                 let cur_align = self.caret_table_align();
                 let cur_style = self
                     .caret_table_region()
@@ -6455,126 +6420,101 @@ impl Render for EditorState {
                 enum Row {
                     Div,
                     Item {
-                        glyph: &'static str,
                         label: SharedString,
                         action: TableMenuAction,
                         red: bool,
                         checked: bool,
                     },
                 }
-                let item = |glyph, label, action| Row::Item {
-                    glyph,
+                let item = |label, action| Row::Item {
                     label,
                     action,
                     red: false,
                     checked: false,
                 };
+                let check = |label, action, checked| Row::Item {
+                    label,
+                    action,
+                    red: false,
+                    checked,
+                };
+                let red = |label, action| Row::Item {
+                    label,
+                    action,
+                    red: true,
+                    checked: false,
+                };
                 let specs = [
                     item(
-                        "↑",
                         self.labels.insert_row_above.clone(),
                         TableMenuAction::InsertRowAbove,
                     ),
                     item(
-                        "↓",
                         self.labels.insert_row_below.clone(),
                         TableMenuAction::InsertRowBelow,
                     ),
                     item(
-                        "⧉",
                         self.labels.duplicate_row.clone(),
                         TableMenuAction::DuplicateRow,
                     ),
                     Row::Div,
                     item(
-                        "←",
                         self.labels.insert_column_left.clone(),
                         TableMenuAction::InsertColLeft,
                     ),
                     item(
-                        "→",
                         self.labels.insert_column_right.clone(),
                         TableMenuAction::InsertColRight,
                     ),
                     Row::Div,
-                    Row::Item {
-                        glyph: "",
-                        label: self.labels.align_left.clone(),
-                        action: TableMenuAction::AlignLeft,
-                        red: false,
-                        checked: cur_align == Some(CellAlign::Left),
-                    },
-                    Row::Item {
-                        glyph: "",
-                        label: self.labels.align_center.clone(),
-                        action: TableMenuAction::AlignCenter,
-                        red: false,
-                        checked: cur_align == Some(CellAlign::Center),
-                    },
-                    Row::Item {
-                        glyph: "",
-                        label: self.labels.align_right.clone(),
-                        action: TableMenuAction::AlignRight,
-                        red: false,
-                        checked: cur_align == Some(CellAlign::Right),
-                    },
+                    check(
+                        self.labels.align_left.clone(),
+                        TableMenuAction::AlignLeft,
+                        cur_align == Some(CellAlign::Left),
+                    ),
+                    check(
+                        self.labels.align_center.clone(),
+                        TableMenuAction::AlignCenter,
+                        cur_align == Some(CellAlign::Center),
+                    ),
+                    check(
+                        self.labels.align_right.clone(),
+                        TableMenuAction::AlignRight,
+                        cur_align == Some(CellAlign::Right),
+                    ),
                     Row::Div,
-                    Row::Item {
-                        glyph: "▦",
-                        label: self.labels.grid_style.clone(),
-                        action: TableMenuAction::SetStyle(None),
-                        red: false,
-                        checked: cur_style == TS::Grid,
-                    },
-                    Row::Item {
-                        glyph: "▤",
-                        label: self.labels.striped_style.clone(),
-                        action: TableMenuAction::SetStyle(Some("striped")),
-                        red: false,
-                        checked: cur_style == TS::Striped,
-                    },
-                    Row::Item {
-                        glyph: "▥",
-                        label: self.labels.header_style.clone(),
-                        action: TableMenuAction::SetStyle(Some("header")),
-                        red: false,
-                        checked: cur_style == TS::Header,
-                    },
-                    Row::Item {
-                        glyph: "─",
-                        label: self.labels.minimal_style.clone(),
-                        action: TableMenuAction::SetStyle(Some("minimal")),
-                        red: false,
-                        checked: cur_style == TS::Minimal,
-                    },
+                    check(
+                        self.labels.grid_style.clone(),
+                        TableMenuAction::SetStyle(None),
+                        cur_style == TS::Grid,
+                    ),
+                    check(
+                        self.labels.striped_style.clone(),
+                        TableMenuAction::SetStyle(Some("striped")),
+                        cur_style == TS::Striped,
+                    ),
+                    check(
+                        self.labels.header_style.clone(),
+                        TableMenuAction::SetStyle(Some("header")),
+                        cur_style == TS::Header,
+                    ),
+                    check(
+                        self.labels.minimal_style.clone(),
+                        TableMenuAction::SetStyle(Some("minimal")),
+                        cur_style == TS::Minimal,
+                    ),
                     Row::Div,
                     item(
-                        "⊞",
                         self.labels.copy_as_markdown.clone(),
                         TableMenuAction::CopyTable,
                     ),
                     Row::Div,
-                    Row::Item {
-                        glyph: "✕",
-                        label: self.labels.delete_row.clone(),
-                        action: TableMenuAction::DeleteRow,
-                        red: true,
-                        checked: false,
-                    },
-                    Row::Item {
-                        glyph: "✕",
-                        label: self.labels.delete_column.clone(),
-                        action: TableMenuAction::DeleteColumn,
-                        red: true,
-                        checked: false,
-                    },
-                    Row::Item {
-                        glyph: "✕",
-                        label: self.labels.delete_table.clone(),
-                        action: TableMenuAction::DeleteTable,
-                        red: true,
-                        checked: false,
-                    },
+                    red(self.labels.delete_row.clone(), TableMenuAction::DeleteRow),
+                    red(
+                        self.labels.delete_column.clone(),
+                        TableMenuAction::DeleteColumn,
+                    ),
+                    red(self.labels.delete_table.clone(), TableMenuAction::DeleteTable),
                 ];
                 let n_items = specs
                     .iter()
@@ -6584,46 +6524,20 @@ impl Render for EditorState {
                 let mut rows: Vec<gpui::AnyElement> = Vec::new();
                 for (i, spec) in specs.into_iter().enumerate() {
                     match spec {
-                        Row::Div => rows.push(
-                            div()
-                                .flex_shrink_0()
-                                .h(px(1.))
-                                .my(px(4.))
-                                .mx(px(8.))
-                                .bg(divider)
-                                .into_any_element(),
-                        ),
+                        Row::Div => rows.push(chrome.separator().into_any_element()),
                         Row::Item {
-                            glyph,
                             label,
                             action,
                             red,
                             checked,
                         } => {
-                            let fg = if red { danger } else { menu_fg };
-                            let mut glyph_c = fg;
-                            glyph_c.a *= 0.7;
+                            let fg = if red { chrome.danger } else { chrome.fg };
                             rows.push(
-                                div()
-                                    .id(("table-menu-row", i))
-                                    .flex_shrink_0()
-                                    .px(px(10.))
-                                    .py(px(3.))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.))
+                                chrome
+                                    .row(("table-menu-row", i))
                                     .text_color(fg)
-                                    .hover(move |s| s.bg(hover))
-                                    .child(
-                                        div()
-                                            .w(px(16.))
-                                            .flex_none()
-                                            .text_color(glyph_c)
-                                            .child(glyph),
-                                    )
-                                    .child(div().flex_1().child(label))
-                                    .children(checked.then(|| div().text_color(glyph_c).child("✓")))
+                                    .child(chrome.check_slot(checked, fg))
+                                    .child(label)
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |editor, _: &MouseDownEvent, _, cx| {
@@ -6638,37 +6552,24 @@ impl Render for EditorState {
                 }
                 // Scrollbar thumb, shown when the items overflow the cap — sized from
                 // the content height + positioned from the live scroll offset.
-                let rows_h = n_items as f32 * ROW_H + n_divs as f32 * DIV_H;
-                let view_h = MAX_H - 2.0 * PAD;
+                let rows_h = n_items as f32 * row_h + n_divs as f32 * div_h;
+                let view_h = max_h - 2.0 * pad;
                 let thumb = (rows_h > view_h).then(|| {
                     let scrolled =
                         (-f32::from(self.table_menu_scroll.offset().y)).clamp(0.0, rows_h - view_h);
-                    let thumb_h = (view_h * view_h / rows_h).max(24.0);
-                    let thumb_top = PAD + scrolled / (rows_h - view_h) * (view_h - thumb_h);
-                    div()
-                        .absolute()
-                        .top(px(thumb_top))
-                        .right(px(2.))
-                        .w(px(6.))
-                        .h(px(thumb_h))
-                        .rounded(px(3.))
-                        .bg(thumb_c)
+                    let thumb_h = (view_h * view_h / rows_h).max(row_h);
+                    chrome.thumb(
+                        pad + scrolled / (rows_h - view_h) * (view_h - thumb_h),
+                        thumb_h,
+                    )
                 });
                 gpui::deferred(
                     gpui::anchored().position(anchor).snap_to_window().child(
-                        div()
+                        chrome
+                            .panel()
                             .relative()
-                            .occlude()
-                            .min_w(px(190.))
-                            .cursor(CursorStyle::Arrow)
-                            .bg(menu_bg)
-                            .border_1()
-                            .border_color(menu_border)
-                            .rounded(px(6.))
-                            .shadow_md()
+                            .min_w(rems(12.))
                             .overflow_hidden()
-                            .text_color(menu_fg)
-                            .text_size(px(13.))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.table_menu = None;
                                 cx.notify();
@@ -6680,55 +6581,37 @@ impl Render for EditorState {
                                 // above doesn't cap).
                                 div()
                                     .id("table-menu")
-                                    .max_h(px(MAX_H))
+                                    .max_h(px(max_h))
                                     .overflow_y_scroll()
                                     .track_scroll(&self.table_menu_scroll)
                                     .flex()
                                     .flex_col()
-                                    .py(px(PAD))
+                                    .py(px(pad))
                                     .children(rows),
                             )
                             .children(thumb),
                     ),
                 )
             }))
-            // The image right-click menu: Word-style object actions on an inline
-            // image (Delete), anchored at the click. Chrome matches the table menu.
+            // The property right-click menu: edit the property block or delete the
+            // row. ksic patch (M66-002): the shared menu chrome, like every menu here.
             .children(self.prop_menu.map(|(row, anchor)| {
-                let st = self.markdown_style.as_ref();
-                let menu_bg = st.map_or(rgb(0x26262b).into(), |s| s.popover_bg);
-                let menu_border = st.map_or(rgb(0x45454c).into(), |s| s.popover_border);
-                let menu_fg = st.map_or(rgb(0xe6e6e6).into(), |s| s.popover_fg);
-                let hover = st.map_or(rgba(0x2f6fd628).into(), |s| s.popover_hover);
-                let item = |id: &'static str, label: SharedString| {
-                    div()
-                        .id(id)
-                        .px(px(10.))
-                        .py(px(3.))
-                        .hover(move |s| s.bg(hover))
-                        .child(label)
-                };
+                let chrome = MenuChrome::new(self.markdown_style.as_ref());
                 gpui::deferred(
                     gpui::anchored().position(anchor).snap_to_window().child(
-                        div()
-                            .occlude()
-                            .min_w(px(160.))
-                            .cursor(CursorStyle::Arrow)
-                            .bg(menu_bg)
-                            .border_1()
-                            .border_color(menu_border)
-                            .rounded(px(6.))
-                            .shadow_md()
+                        chrome
+                            .panel()
+                            .min_w(rems(10.))
                             .overflow_hidden()
-                            .text_color(menu_fg)
-                            .text_size(px(13.))
-                            .py(px(4.))
+                            .py(rems(menu_chrome::PAD))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.prop_menu = None;
                                 cx.notify();
                             }))
                             .child(
-                                item("prop-menu-edit", self.labels.edit_properties.clone())
+                                chrome
+                                    .row("prop-menu-edit")
+                                    .child(self.labels.edit_properties.clone())
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |editor, _: &MouseDownEvent, _, cx| {
@@ -6749,7 +6632,9 @@ impl Render for EditorState {
                                     ),
                             )
                             .child(
-                                item("prop-menu-delete", self.labels.delete_property.clone())
+                                chrome
+                                    .row("prop-menu-delete")
+                                    .child(self.labels.delete_property.clone())
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |editor, _: &MouseDownEvent, _, cx| {
@@ -6762,37 +6647,24 @@ impl Render for EditorState {
                     ),
                 )
             }))
+            // The image right-click menu: Word-style object actions on an inline
+            // image (Delete), anchored at the click. Chrome matches the table menu.
             .children(self.image_menu.map(|(line, anchor)| {
-                let st = self.markdown_style.as_ref();
-                let menu_bg = st.map_or(rgb(0x26262b).into(), |s| s.popover_bg);
-                let menu_border = st.map_or(rgb(0x45454c).into(), |s| s.popover_border);
-                let menu_fg = st.map_or(rgb(0xe6e6e6).into(), |s| s.popover_fg);
-                let hover = st.map_or(rgba(0x2f6fd628).into(), |s| s.popover_hover);
+                let chrome = MenuChrome::new(self.markdown_style.as_ref());
                 gpui::deferred(
                     gpui::anchored().position(anchor).snap_to_window().child(
-                        div()
-                            .occlude()
-                            .min_w(px(140.))
-                            .cursor(CursorStyle::Arrow)
-                            .bg(menu_bg)
-                            .border_1()
-                            .border_color(menu_border)
-                            .rounded(px(6.))
-                            .shadow_md()
+                        chrome
+                            .panel()
+                            .min_w(rems(9.))
                             .overflow_hidden()
-                            .text_color(menu_fg)
-                            .text_size(px(13.))
-                            .py(px(4.))
+                            .py(rems(menu_chrome::PAD))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.image_menu = None;
                                 cx.notify();
                             }))
                             .child(
-                                div()
-                                    .id("image-menu-delete")
-                                    .px(px(10.))
-                                    .py(px(3.))
-                                    .hover(move |s| s.bg(hover))
+                                chrome
+                                    .row("image-menu-delete")
                                     .child(self.labels.delete_image.clone())
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -6810,50 +6682,34 @@ impl Render for EditorState {
                 // The code block's language picker (Cditor-inspired): the host's
                 // highlighter languages, scrollable past the cap, current one
                 // checked. Selecting rewrites the opening fence (one undo step).
-                let st = self.markdown_style.as_ref();
-                let menu_bg = st.map_or(rgb(0x26262b).into(), |s| s.popover_bg);
-                let menu_border = st.map_or(rgb(0x45454c).into(), |s| s.popover_border);
-                let menu_fg = st.map_or(rgb(0xe6e6e6).into(), |s| s.popover_fg);
-                let hover = st.map_or(rgba(0x2f6fd628).into(), |s| s.popover_hover);
-                let mut thumb_c = st.map_or(rgba(0xffffff66).into(), |s| s.marker);
-                thumb_c.a = 0.5;
+                // ksic patch (M66-002): the shared chrome, the check in the leading
+                // slot (upstream: a trailing `✓` in the label).
+                let chrome = MenuChrome::new(self.markdown_style.as_ref());
                 let current = self.code_block_at(row).map(|(l, _)| l).unwrap_or_default();
-                const ROW_H: f32 = 22.0;
-                const MAX_H: f32 = 260.0;
-                const PAD: f32 = 4.0;
+                let row_h = menu_chrome::ROW * rem;
+                let pad = menu_chrome::PAD * rem;
+                let max_h = 10.0 * row_h + 2.0 * pad;
                 let langs = self.code_langs.clone();
-                let rows_h = langs.len() as f32 * ROW_H;
-                let view_h = MAX_H - 2.0 * PAD;
+                let rows_h = langs.len() as f32 * row_h;
+                let view_h = max_h - 2.0 * pad;
                 let thumb = (rows_h > view_h).then(|| {
                     let scrolled =
                         (-f32::from(self.code_lang_scroll.offset().y)).clamp(0.0, rows_h - view_h);
-                    let thumb_h = (view_h * view_h / rows_h).max(24.0);
-                    let thumb_top = PAD + scrolled / (rows_h - view_h) * (view_h - thumb_h);
-                    div()
-                        .absolute()
-                        .top(px(thumb_top))
-                        .right(px(2.))
-                        .w(px(6.))
-                        .h(px(thumb_h))
-                        .rounded(px(3.))
-                        .bg(thumb_c)
+                    let thumb_h = (view_h * view_h / rows_h).max(row_h);
+                    chrome.thumb(
+                        pad + scrolled / (rows_h - view_h) * (view_h - thumb_h),
+                        thumb_h,
+                    )
                 });
+                let fg = chrome.fg;
                 gpui::deferred(
                     gpui::anchored().position(anchor).snap_to_window().child(
-                        div()
+                        chrome
+                            .panel()
                             .relative()
-                            .occlude()
-                            .min_w(px(140.))
-                            .cursor(CursorStyle::Arrow)
-                            .bg(menu_bg)
-                            .border_1()
-                            .border_color(menu_border)
-                            .rounded(px(6.))
-                            .shadow_md()
+                            .min_w(rems(9.))
                             .overflow_hidden()
-                            .text_color(menu_fg)
-                            .text_size(px(13.))
-                            .py(px(PAD))
+                            .py(px(pad))
                             .on_mouse_down_out(cx.listener(|editor, _: &MouseDownEvent, _, cx| {
                                 editor.code_lang_menu = None;
                                 cx.notify();
@@ -6861,25 +6717,16 @@ impl Render for EditorState {
                             .child(
                                 div()
                                     .id("code-lang-list")
-                                    .max_h(px(MAX_H - 2.0 * PAD))
+                                    .max_h(px(view_h))
                                     .overflow_y_scroll()
                                     .track_scroll(&self.code_lang_scroll)
                                     .children(langs.into_iter().enumerate().map(|(i, lang)| {
                                         let is_current = *lang == current
                                             || (current.is_empty() && *lang == *"text");
-                                        let label: SharedString = if is_current {
-                                            format!("{lang} ✓").into()
-                                        } else {
-                                            lang.clone()
-                                        };
-                                        div()
-                                            .id(("code-lang-row", i))
-                                            .flex_shrink_0()
-                                            .h(px(ROW_H))
-                                            .px(px(10.))
-                                            .py(px(2.))
-                                            .hover(move |s| s.bg(hover))
-                                            .child(label)
+                                        chrome
+                                            .row(("code-lang-row", i))
+                                            .child(chrome.check_slot(is_current, fg))
+                                            .child(lang.clone())
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(
@@ -8787,22 +8634,24 @@ mod tests {
 
     // --- RTL table placement (#66) ------------------------------------------
 
-    use super::tables::{TABLE_GUTTER, table_left_x, table_visible_band};
+    use super::tables::{
+        TABLE_INSET, clip_to_band, row_handle_x, table_left_x, table_visible_band,
+    };
 
-    /// The note column used throughout: origin 100, width 500 → the LTR band
-    /// is 122..600 and the RTL band 100..578, both `TABLE_GUTTER` wide.
+    /// The note column used throughout: origin 100, width 500. ksic patch (M66-002):
+    /// `TABLE_INSET` is 0, so both bands are the whole column (upstream: 22 narrower).
     const O: f32 = 100.;
     const W: f32 = 500.;
 
     #[test]
-    fn an_rtl_table_hugs_the_right_edge_with_the_gutter_mirrored() {
-        let g = TABLE_GUTTER;
-        // A table narrower than the column: LTR starts a gutter in from the
-        // left, RTL *ends* a gutter in from the right.
+    fn an_rtl_table_hugs_the_right_edge_with_the_inset_mirrored() {
+        let g = TABLE_INSET;
+        // A table narrower than the column: LTR starts an inset in from the
+        // left, RTL *ends* an inset in from the right.
         let ltr = table_left_x(px(O), px(W), px(300.), px(0.), false);
         let rtl = table_left_x(px(O), px(W), px(300.), px(0.), true);
         assert_eq!(ltr, px(O + g));
-        assert_eq!(rtl + px(300.), px(O + W - g), "right edge, one gutter in");
+        assert_eq!(rtl + px(300.), px(O + W - g), "right edge, one inset in");
         // The two are mirror images about the column's centre.
         assert_eq!(
             f32::from(ltr - px(O)),
@@ -8821,12 +8670,23 @@ mod tests {
     }
 
     #[test]
+    fn a_table_starts_on_the_text_column() {
+        // ksic patch (M66-002): the leading border is the column's edge either way.
+        assert_eq!(TABLE_INSET, 0.);
+        assert_eq!(table_left_x(px(O), px(W), px(300.), px(0.), false), px(O));
+        assert_eq!(
+            table_left_x(px(O), px(W), px(300.), px(0.), true) + px(300.),
+            px(O + W)
+        );
+    }
+
+    #[test]
     fn a_wide_table_scrolls_to_its_own_far_edge_either_way() {
-        let g = TABLE_GUTTER;
+        let g = TABLE_INSET;
         let total = px(900.);
         let avail = px(W - g); // what `table_sx` clamps against
         let max = total - avail;
-        // Unscrolled, each direction shows its own leading edge at the gutter.
+        // Unscrolled, each direction shows its own leading edge at the inset.
         assert_eq!(table_left_x(px(O), px(W), total, px(0.), false), px(O + g));
         assert_eq!(
             table_left_x(px(O), px(W), total, px(0.), true) + total,
@@ -8847,6 +8707,32 @@ mod tests {
             table_left_x(px(O), px(W), total, step, true)
                 > table_left_x(px(O), px(W), total, px(0.), true)
         );
+    }
+
+    #[test]
+    fn the_row_handle_stays_on_the_visible_leading_edge() {
+        // ksic patch (M66-002): unscrolled, the handle sits on the leading border; a
+        // scrolled wide table keeps it on the band's edge, never past it.
+        let band = table_visible_band(px(O), px(W), false);
+        assert_eq!(row_handle_x(px(O), px(300.), band, false), px(O));
+        assert_eq!(row_handle_x(px(O - 250.), px(900.), band, false), px(O));
+        let band = table_visible_band(px(O), px(W), true);
+        assert_eq!(row_handle_x(px(O + 200.), px(300.), band, true), px(O + W));
+        assert_eq!(row_handle_x(px(O - 150.), px(900.), band, true), px(O + W));
+    }
+
+    #[test]
+    fn spans_clip_to_the_visible_band() {
+        let band = (px(O), px(O + W));
+        // Wholly inside: unchanged.
+        assert_eq!(clip_to_band(px(150.), px(80.), band), Some((px(150.), px(80.))));
+        // Hanging off the leading edge: only the visible part.
+        assert_eq!(clip_to_band(px(60.), px(80.), band), Some((px(O), px(40.))));
+        // Hanging off the trailing edge.
+        assert_eq!(clip_to_band(px(560.), px(80.), band), Some((px(560.), px(40.))));
+        // Wholly outside, or touching only at an edge: nothing to draw.
+        assert_eq!(clip_to_band(px(0.), px(80.), band), None);
+        assert_eq!(clip_to_band(px(O + W), px(30.), band), None);
     }
 
     #[test]
@@ -8878,8 +8764,8 @@ mod tests {
     }
 
     #[test]
-    fn the_visible_band_is_the_column_less_its_gutter() {
-        let g = TABLE_GUTTER;
+    fn the_visible_band_is_the_column_less_its_inset() {
+        let g = TABLE_INSET;
         assert_eq!(
             table_visible_band(px(O), px(W), false),
             (px(O + g), px(O + W))

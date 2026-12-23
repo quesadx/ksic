@@ -111,3 +111,41 @@ https://github.com/packetThrower/zorite-editor
   loop starts at the first row its cull lets through, backed up to the start of a list run for the nesting
   guides. Tests: `app-ui` `shell::tests::shape_reuse::a_reused_frame_commits_the_same_rows_as_a_fresh_shaping`.
   Re-apply with the other deltas on a zorite bump.
+- **Square blocks, one menu chrome, tables on the text column (M66-002, D-0076).** ksic draws
+  nothing rounded, no shadows, no glyphs as icons and 24px menu rows; upstream's editor did all
+  four. Every changed line carries a `ksic patch (M66-002)` comment.
+  - `src/menu_chrome.rs` (new): `MenuChrome`, the one chrome every editor menu draws with: a
+    square panel with the popover fill, a 1px border, no shadow and 0.875rem text; 1.5rem rows,
+    full bleed, a 0.75rem inset and the host's hover; a 1px rule (between row groups) and a
+    separator (the rule with 0.25rem above and below); a 0.75rem leading check slot; a muted
+    submenu chevron; square 6px scroll thumbs. Sizes are rem so the menus follow the host's zoom.
+  - `src/markdown_syntax.rs`: `SyntaxStyle::chrome_icons: Option<ChromeIcons>` (exported from
+    `lib.rs`): host asset paths for the check, the right and down chevrons, the colour rows'
+    clear and more cells and the format bar's five. `None` keeps upstream's glyphs and letters.
+  - `src/lib.rs`: the note's right-click menu (and its Turn into flyout, flush on the menu's
+    edge), the table, property, image and code-language menus and `color_row` use the chrome;
+    the table menu drops its glyph column and puts its checks (align, style) in the leading
+    slot, the destructive rows in `popover_danger`; the code-language menu checks the current
+    language in the slot instead of a trailing `✓`; menu scroll math converts the rem rows with
+    the window's rem size (`render` reads it once). `press_table_row_handle` holds the add-row
+    and delete-row presses `on_mouse_down` used to do inline, so the element's window-level
+    listener can take the same path.
+  - `src/element.rs`: radius 0 for the code block box, task checkboxes, the Grid table's outer
+    border, the image resize grip, the wide-table scroll thumb, the code card's labels, the
+    property row hover border, property chips and the embed chip; heading and callout fold
+    chevrons paint the host's chevron icons (`paint_fold_chevron`, 12/14 of the text) when it
+    gives them. A table's hover zone, row handle (`row_handle_x`), row, column and caret-cell
+    outlines and column handle are held inside the visible band (`clip_to_band`), and no
+    column-resize grip is placed for a border scrolled off screen, so a scrolled wide table
+    never puts them over what sits beside the note (upstream used the scrolled content edge).
+    While a row handle is shown, window-level listeners take presses on its half outside the
+    element (through `press_table_row_handle`) and repaint on pointer moves there.
+  - `src/tables.rs`: `TABLE_INSET` (0) is the table's horizontal inset, so a table starts on
+    the text column; `TABLE_GUTTER` (22px) keeps only the vertical gaps for the column handles
+    and the add-row strip. `row_handle_x` and `clip_to_band` are new. The outline and the row
+    and column handles are square.
+  - Tests (`src/lib.rs`): the RTL placement tests follow `TABLE_INSET`;
+    `a_table_starts_on_the_text_column`, `the_row_handle_stays_on_the_visible_leading_edge`,
+    `spans_clip_to_the_visible_band` are new.
+  - Not changed: the hidden line grip's dots (ksic never shows the grip) and list bullets.
+  Re-apply with the other deltas on a zorite bump.

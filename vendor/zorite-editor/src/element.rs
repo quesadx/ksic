@@ -85,6 +85,8 @@ pub(crate) struct PrepaintState {
     /// Icon asset paths for alert marker lines, cloned from the style so the
     /// paint can draw them next to the labels.
     alert_icons: Option<markdown_syntax::AlertIcons>,
+    /// ksic patch (M66-002): the host's chrome icons, for the fold chevrons.
+    chrome_icons: Option<markdown_syntax::ChromeIcons>,
     /// Per-table hover zones (the grid plus pill reach) — repaint gating.
     table_zones: Vec<(Bounds<Pixels>, usize)>,
     table_thumbs: Vec<(TableThumb, Hitbox)>,
@@ -896,11 +898,17 @@ impl Element for EditorElement {
                 let width: Pixels = t.col_widths.iter().copied().sum();
                 // A scrolled wide table shifts every affordance with its content.
                 let left = editor.table_left(t, i, &bounds);
+                // ksic patch (M66-002): the part of the table on screen. The hover zone,
+                // the row handle and every outline stay inside it, so a scrolled wide
+                // table never puts them (or their hitboxes) over what sits beside the
+                // note (upstream used the scrolled content edge).
+                let band = table_visible_band(bounds.origin.x, bounds.size.width, t.rtl);
+                let (vis_left, vis_w) = clip_to_band(left, width, band).unwrap_or((band.0, px(0.)));
                 let accent = editor.markdown_style.as_ref().map_or(t.border, |s| s.link);
                 let g = px(PILL_ACROSS);
                 let zone = Bounds::new(
-                    point(left - g, top - g),
-                    size(width + g * 2., (bottom - top) + g * 2.),
+                    point(vis_left - g, top - g),
+                    size(vis_w + g * 2., (bottom - top) + g * 2.),
                 );
                 // Clip to the viewport: a scrolled wide table's CONTENT rect
                 // slides left with its scroll offset, but the visible grid
@@ -910,7 +918,7 @@ impl Element for EditorElement {
                 // The scroll thumb under a wide table: geometry + a
                 // hand-cursor hitbox here; paint draws it and mouse-down
                 // drags it (see `on_mouse_down`).
-                let avail = bounds.size.width - px(TABLE_GUTTER);
+                let avail = bounds.size.width - px(TABLE_INSET);
                 if width > avail {
                     let th_w = (avail / f32::from(width) * f32::from(avail)).max(px(24.));
                     let range = f32::from(width - avail);
@@ -955,14 +963,15 @@ impl Element for EditorElement {
                 {
                     let cc = ccell.min(rt.col_widths.len() - 1);
                     let x: Pixels = left + col_offset(&rt.col_widths, rt.cells.len(), cc, rt.rtl);
-                    let rect = Bounds::new(
-                        point(x, bounds.origin.y + line_tops[crow]),
-                        size(
-                            cell_span_width(&rt.col_widths, rt.cells.len(), cc),
-                            line_heights[crow],
-                        ),
-                    );
-                    caret_cell = Some((rect, accent));
+                    let cw = cell_span_width(&rt.col_widths, rt.cells.len(), cc);
+                    // ksic patch (M66-002): only the part of the cell on screen.
+                    if let Some((x, w)) = clip_to_band(x, cw, band) {
+                        let rect = Bounds::new(
+                            point(x, bounds.origin.y + line_tops[crow]),
+                            size(w, line_heights[crow]),
+                        );
+                        caret_cell = Some((rect, accent));
+                    }
                 }
 
                 // Column-resize grips: a slim band on each column's right
@@ -974,6 +983,13 @@ impl Element for EditorElement {
                         // left on an RTL table, its right otherwise.
                         let cx = left + col_offset(&t.col_widths, t.cells.len(), col, t.rtl);
                         let xacc = if t.rtl { cx } else { cx + cw };
+                        // ksic patch (M66-002): no grip for a border scrolled off screen
+                        // (its hitbox would sit beside the note), except the one in a drag.
+                        let dragged =
+                            dragging_col.is_some_and(|r| r.header_row == tbl_header && r.col == col);
+                        if !dragged && (xacc < band.0 || xacc > band.1) {
+                            continue;
+                        }
                         let band =
                             Bounds::new(point(xacc - px(3.), top), size(px(6.), bottom - top));
                         col_resize_grips.push(ColResizeGrip {
@@ -990,11 +1006,12 @@ impl Element for EditorElement {
                     }
                 }
                 if zone.contains(&mouse) {
-                    // Hovered BODY row → outline + a vertical pill on the border
-                    // the reserved gutter is on: the left one, or an RTL
-                    // table's right one (#66) — the pill must land in empty
-                    // gutter, not over the note column's edge.
-                    let pill_x = if t.rtl { left + width } else { left };
+                    // Hovered BODY row → outline + a vertical pill on the table's
+                    // leading border: the left one, or an RTL table's right one
+                    // (#66). ksic patch (M66-002): that border is the text column's
+                    // edge, so the pill's outer half lies in the host's padding.
+                    // ksic patch (M66-002): held inside the visible band (`row_handle_x`).
+                    let pill_x = row_handle_x(left, width, band, t.rtl);
                     for line in tbl_header..=i {
                         let Some(rt) = tables.get(line).and_then(Option::as_deref) else {
                             continue;
@@ -1012,7 +1029,7 @@ impl Element for EditorElement {
                             let minus =
                                 Bounds::new(point(pill.origin.x, py0 + ph / 2.), size(g, ph / 2.));
                             row_aff = Some(TableAffordance {
-                                outline: Bounds::new(point(left, rtop), size(width, rh)),
+                                outline: Bounds::new(point(vis_left, rtop), size(vis_w, rh)),
                                 plus,
                                 minus,
                                 plus_hit: window.insert_hitbox(plus, HitboxBehavior::Normal),
@@ -1030,12 +1047,17 @@ impl Element for EditorElement {
                     let on_row_pill = row_aff
                         .as_ref()
                         .is_some_and(|a| a.plus.contains(&mouse) || a.minus.contains(&mouse));
-                    if !on_row_pill && mouse.x >= left && mouse.x < left + width {
+                    if !on_row_pill && mouse.x >= vis_left && mouse.x < vis_left + vis_w {
                         for (col, &cw) in t.col_widths.iter().enumerate() {
                             let colx = left + col_offset(&t.col_widths, t.cells.len(), col, t.rtl);
                             if (mouse.x >= colx && mouse.x < colx + cw)
                                 || col + 1 == t.col_widths.len()
                             {
+                                // ksic patch (M66-002): the column's on-screen part; its
+                                // handle is centred there and its outline drawn there.
+                                let Some((colx, cw)) = clip_to_band(colx, cw, band) else {
+                                    break;
+                                };
                                 let pw = px(PILL_ALONG).min(cw - px(2.));
                                 let px0 = colx + (cw - pw) / 2.;
                                 let pill = Bounds::new(point(px0, top - g / 2.), size(pw, g));
@@ -1435,6 +1457,10 @@ impl Element for EditorElement {
                 .markdown_style
                 .as_ref()
                 .and_then(|st| st.alert_icons.clone()),
+            chrome_icons: editor
+                .markdown_style
+                .as_ref()
+                .and_then(|st| st.chrome_icons.clone()),
             table_zones,
             table_thumbs,
             row_aff,
@@ -1606,26 +1632,17 @@ impl Element for EditorElement {
             if origin.y + advance + px(64.) < px(0.) || origin.y - px(64.) > viewport_h {
                 continue;
             }
-            // Fenced code block: one rounded, content-fit box (sized to the
-            // widest line, like a table). The first line rounds + pads the top, the
-            // last rounds + pads the bottom; the pad fills the layout gap reserved
-            // for it (see `code_pads`), so the caret geometry stays text-height and
-            // the box never overlaps an adjacent line.
+            // Fenced code block: one content-fit box (sized to the widest line, like
+            // a table). The first line pads the top, the last pads the bottom; the pad
+            // fills the layout gap reserved for it (see `code_pads`), so the caret
+            // geometry stays text-height and the box never overlaps an adjacent line.
+            // ksic patch (M66-002): square, like every ksic surface (upstream: 6px
+            // corners on the first and last line).
             if let Some(cb) = prepaint.backgrounds.get(i).copied().flatten() {
-                let r = px(6.);
-                let z = px(0.);
                 let (top_pad, bot_pad) = code_pads(Some(cb));
-                let corners = Corners {
-                    top_left: if cb.top { r } else { z },
-                    top_right: if cb.top { r } else { z },
-                    bottom_left: if cb.bottom { r } else { z },
-                    bottom_right: if cb.bottom { r } else { z },
-                };
                 let box_origin = point(origin.x, origin.y - top_pad);
                 let box_size = size(cb.width, advance + top_pad + bot_pad);
-                window.paint_quad(
-                    fill(Bounds::new(box_origin, box_size), cb.color).corner_radii(corners),
-                );
+                window.paint_quad(fill(Bounds::new(box_origin, box_size), cb.color));
             }
             // Blockquote: a muted 2px left border down the line (the body is inset
             // past it by QUOTE_INSET).
@@ -1644,32 +1661,41 @@ impl Element for EditorElement {
             if let Some(&(_, folded, cx0)) =
                 prepaint.heading_chevrons.iter().find(|(r, _, _)| *r == i)
             {
-                let glyph: SharedString = if folded { "▸" } else { "▾" }.into();
                 let mut muted = text_color;
                 muted.a *= 0.45;
-                let run = TextRun {
-                    len: glyph.len(),
-                    font: font.clone(),
-                    color: muted,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let shaped = window
-                    .text_system()
-                    .shape_line(glyph, font_size, &[run], None);
                 let gx = origin.x + cx0;
-                let _ = shaped.paint(
-                    point(gx, origin.y),
-                    *lh,
-                    gpui::TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
+                // ksic patch (M66-002): the host's chevron icon, at the 12/14 ratio its
+                // tree uses beside text (upstream: a `▸`/`▾` glyph).
+                // The click rect is what is painted.
+                let chevron_w = if let Some(icons) = &prepaint.chrome_icons {
+                    paint_fold_chevron(icons, folded, gx, origin.y, *lh, font_size, muted, window, cx);
+                    fold_chevron_size(font_size)
+                } else {
+                    let glyph: SharedString = if folded { "▸" } else { "▾" }.into();
+                    let run = TextRun {
+                        len: glyph.len(),
+                        font: font.clone(),
+                        color: muted,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let shaped = window
+                        .text_system()
+                        .shape_line(glyph, font_size, &[run], None);
+                    let _ = shaped.paint(
+                        point(gx, origin.y),
+                        *lh,
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
+                    shaped.width()
+                };
                 heading_fold_rects.push((
                     i,
-                    Bounds::new(point(gx, origin.y), size(shaped.width(), *lh)),
+                    Bounds::new(point(gx, origin.y), size(chevron_w, *lh)),
                 ));
                 if let Some(hb) = prepaint
                     .heading_fold_grips
@@ -1711,30 +1737,40 @@ impl Element for EditorElement {
                 // Foldable callout: a chevron after the label; clicking it flips
                 // the `-`/`+` in the source (rects committed for on_mouse_down).
                 if let Some(folded) = fold {
-                    let glyph: SharedString = if folded { "▸" } else { "▾" }.into();
-                    let run = TextRun {
-                        len: glyph.len(),
-                        font: font.clone(),
-                        color: bar,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
+                    // ksic patch (M66-002): the host's chevron icon when it gives one
+                    // (upstream: a `▸`/`▾` glyph); the click rect is what is painted.
+                    let (cx0, chevron_w) = if let Some(icons) = &prepaint.chrome_icons {
+                        let w = fold_chevron_size(font_size);
+                        let cx0 = amirror(origin.x + chevron_x, w);
+                        paint_fold_chevron(icons, folded, cx0, origin.y, *lh, font_size, bar, window, cx);
+                        (cx0, w)
+                    } else {
+                        let glyph: SharedString = if folded { "▸" } else { "▾" }.into();
+                        let run = TextRun {
+                            len: glyph.len(),
+                            font: font.clone(),
+                            color: bar,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        let shaped = window
+                            .text_system()
+                            .shape_line(glyph, font_size, &[run], None);
+                        let cx0 = amirror(origin.x + chevron_x, shaped.width());
+                        let _ = shaped.paint(
+                            point(cx0, origin.y),
+                            *lh,
+                            gpui::TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
+                        (cx0, shaped.width())
                     };
-                    let shaped = window
-                        .text_system()
-                        .shape_line(glyph, font_size, &[run], None);
-                    let cx0 = amirror(origin.x + chevron_x, shaped.width());
-                    let _ = shaped.paint(
-                        point(cx0, origin.y),
-                        *lh,
-                        gpui::TextAlign::Left,
-                        None,
-                        window,
-                        cx,
-                    );
                     alert_fold_rects.push((
                         i,
-                        Bounds::new(point(cx0, origin.y), size(shaped.width(), *lh)),
+                        Bounds::new(point(cx0, origin.y), size(chevron_w, *lh)),
                     ));
                     if let Some(hb) = prepaint
                         .alert_fold_grips
@@ -1860,7 +1896,8 @@ impl Element for EditorElement {
                 // Open: an empty outline.
                 window.paint_quad(PaintQuad {
                     bounds: box_bounds,
-                    corner_radii: Corners::all(px(3.)),
+                    // ksic patch (M66-002): square, as ksic's controls (upstream: 3px).
+                    corner_radii: Corners::default(),
                     background: if checked {
                         accent.into()
                     } else {
@@ -1885,7 +1922,7 @@ impl Element for EditorElement {
                 // A wide table keeps natural columns, scrolled by sx and
                 // clipped to the viewport — rows paint shifted under a mask.
                 let table_w: Pixels = t.col_widths.iter().copied().sum();
-                let avail = bounds.size.width - px(TABLE_GUTTER);
+                let avail = bounds.size.width - px(TABLE_INSET);
                 // The clip band, on the side this table's gutter ISN'T (#66).
                 let (tleft, _) = table_visible_band(origin.x, bounds.size.width, t.rtl);
                 let content_left = self.editor.read(cx).table_left(t, i, &bounds);
@@ -1923,7 +1960,8 @@ impl Element for EditorElement {
                                 point(content_left, origin.y),
                                 size(table_w, total_h),
                             ),
-                            corner_radii: Corners::all(px(6.)),
+                            // ksic patch (M66-002): square (upstream: 6px).
+                            corner_radii: Corners::default(),
                             background: hsla(0., 0., 0., 0.).into(),
                             border_widths: Edges::all(px(1.)),
                             border_color: t.border,
@@ -1984,7 +2022,8 @@ impl Element for EditorElement {
                 // keeping `image_grips` parallel to `image_rects`.
                 if w.resizable {
                     let grip = EditorState::image_grip(img_bounds);
-                    window.paint_quad(fill(grip, grip_color).corner_radii(Corners::all(px(3.))));
+                    // ksic patch (M66-002): a square, as the comment says (upstream: 3px).
+                    window.paint_quad(fill(grip, grip_color));
                     if let Some((_, hitbox)) = prepaint.image_grips.iter().find(|(r, _)| *r == i) {
                         window.set_cursor_style(CursorStyle::ResizeLeftRight, hitbox);
                     }
@@ -2146,6 +2185,36 @@ impl Element for EditorElement {
             window.set_cursor_style(CursorStyle::PointingHand, &a.minus_hit);
             table_row_add_rects.push((a.plus, a.row));
             table_row_del = Some((a.minus, a.row));
+            // ksic patch (M66-002): the handle straddles the table's leading border,
+            // which is the text column's edge, so half of it lies outside this
+            // element and the div's own listeners never see a press or a move there.
+            // Take both from window-level listeners, like the line grip's: a press
+            // gated on the handle's hitboxes (occlusion-aware), a move that repaints
+            // so the hover follows. Inside `bounds` the div's handlers own the pointer.
+            let editor = self.editor.clone();
+            let (plus_hit, minus_hit) = (a.plus_hit.clone(), a.minus_hit.clone());
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Bubble
+                    && e.button == MouseButton::Left
+                    && !bounds.contains(&e.position)
+                    && (plus_hit.is_hovered(window) || minus_hit.is_hovered(window))
+                {
+                    editor.update(cx, |ed, cx| {
+                        // The rects are this paint's; after a content change they
+                        // may point at rows that moved.
+                        if !ed.layout_is_stale() {
+                            ed.press_table_row_handle(e.position, cx);
+                        }
+                    });
+                    cx.stop_propagation();
+                }
+            });
+            let editor = self.editor.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _w, cx| {
+                if phase == gpui::DispatchPhase::Bubble && !bounds.contains(&e.position) {
+                    editor.update(cx, |_, cx| cx.notify());
+                }
+            });
         }
         if let Some(a) = &prepaint.col_aff {
             paint_table_outline(a.outline, a.accent, window);
@@ -2179,7 +2248,8 @@ impl Element for EditorElement {
         // wide table's last row, with a hand cursor over its grab band —
         // draggable (see `on_mouse_down`).
         for (thumb, hb) in &prepaint.table_thumbs {
-            window.paint_quad(fill(thumb.rect, thumb.color).corner_radii(Corners::all(px(1.5))));
+            // ksic patch (M66-002): square, as the host's scrollbars (upstream: 1.5px).
+            window.paint_quad(fill(thumb.rect, thumb.color));
             window.set_cursor_style(CursorStyle::PointingHand, hb);
         }
         // Gutter drag grip: six muted dots on the hovered line; while a drag
@@ -2338,7 +2408,8 @@ impl Element for EditorElement {
                 let hovered = hb.is_hovered(window);
                 window.paint_quad(PaintQuad {
                     bounds: bounds_,
-                    corner_radii: Corners::all(px(4.)),
+                    // ksic patch (M66-002): square (upstream: 4px).
+                    corner_radii: Corners::default(),
                     background: chip.bg.into(),
                     border_widths: Edges::all(px(0.)),
                     border_color: chip.fg,
@@ -2516,6 +2587,41 @@ fn code_pads(bg: Option<CodeBg>) -> (Pixels, Pixels) {
         ),
         None => (px(0.), px(0.)),
     }
+}
+
+/// ksic patch (M66-002): a fold chevron's side, the 12/14 its host's tree draws beside text.
+fn fold_chevron_size(font_size: Pixels) -> Pixels {
+    font_size * (12. / 14.)
+}
+
+/// ksic patch (M66-002): a heading or callout fold chevron as the host's icon, centred on
+/// the line: right while folded, down while open.
+#[allow(clippy::too_many_arguments)]
+fn paint_fold_chevron(
+    icons: &markdown_syntax::ChromeIcons,
+    folded: bool,
+    x: Pixels,
+    top: Pixels,
+    line_h: Pixels,
+    font_size: Pixels,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let side = fold_chevron_size(font_size);
+    let path = if folded {
+        icons.chevron_right.clone()
+    } else {
+        icons.chevron_down.clone()
+    };
+    let _ = window.paint_svg(
+        Bounds::new(point(x, top + (line_h - side) / 2.), size(side, side)),
+        path,
+        None,
+        gpui::TransformationMatrix::unit(),
+        color,
+        cx,
+    );
 }
 
 /// A row's full reserved gap above (`.0`) and below (`.1`): the code-block pads
@@ -4498,7 +4604,8 @@ fn paint_prop_panel(
         if row_bounds.contains(&mouse) {
             window.paint_quad(PaintQuad {
                 bounds: row_bounds,
-                corner_radii: Corners::all(px(6.)),
+                // ksic patch (M66-002): square (upstream: 6px).
+                corner_radii: Corners::default(),
                 background: gpui::transparent_black().into(),
                 border_widths: Edges::all(px(1.)),
                 border_color: p.hover_border,
@@ -4575,7 +4682,8 @@ fn paint_prop_panel(
                     point(mirror(x, pw), row_top + (p.row_h - ph) / 2.),
                     size(pw, ph),
                 );
-                window.paint_quad(fill(pb, bg).corner_radii(Corners::all(px(6.))));
+                // ksic patch (M66-002): a square chip, no pill (upstream: 6px).
+                window.paint_quad(fill(pb, bg));
                 let _ = shaped.paint(
                     point(pb.origin.x + px(PILL_PAD_X), ty),
                     line_h,
@@ -4656,7 +4764,8 @@ fn paint_chip(
     let box_w = pad_x * 2. + icon_w + gap + shaped.width();
     window.paint_quad(PaintQuad {
         bounds: Bounds::new(origin, size(box_w, row_h)),
-        corner_radii: Corners::all(px(6.)),
+        // ksic patch (M66-002): square (upstream: 6px).
+        corner_radii: Corners::default(),
         background: bg.into(),
         border_widths: Edges::all(px(1.)),
         border_color: border,

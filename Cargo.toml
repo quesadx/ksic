@@ -12,6 +12,9 @@ gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 # ksic patch: Vulkan command buffers in batches of 2, not 16. See vendor/wgpu-hal/PATCH.md.
 wgpu-hal = { path = "vendor/wgpu-hal" }
+# ksic patch: 24px menu rows and no shadow when the theme has none (D-0076). See
+# vendor/gpui-component/PATCH.md.
+gpui-component = { path = "vendor/gpui-component" }
 
 [workspace.package]
 version = "0.1.6-preview"

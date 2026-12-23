@@ -82,3 +82,4 @@ names the newer one.
 | [D-0073](0073-scan-system-fonts-on-demand.md) | Scan the system fonts on demand, not at start | accepted |
 | [D-0074](0074-trim-the-heap-after-large-notes.md) | Give freed heap back to the OS after a large note | proposed |
 | [D-0075](0075-run-code-blocks-behind-vault-trust.md) | Run code blocks, behind a per-vault trust | proposed |
+| [D-0076](0076-one-menu-anatomy-and-square-editor-blocks.md) | One menu anatomy and square editor blocks, by patching the kit and the editor | accepted |

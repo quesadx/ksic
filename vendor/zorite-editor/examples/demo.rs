@@ -83,6 +83,7 @@ fn demo_markdown_style() -> SyntaxStyle {
         popover_danger: gpui::rgb(0xE5484D).into(),  // destructive rows
         mono: font("Menlo"),
         property_icon: None,
+        chrome_icons: None,
     }
 }
 

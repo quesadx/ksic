@@ -39,7 +39,7 @@ impl EditorState {
         let sx = self.table_sx(
             table_header_row(t, row),
             total,
-            bounds.size.width - px(TABLE_GUTTER),
+            bounds.size.width - px(TABLE_INSET),
         );
         table_left_x(bounds.origin.x, bounds.size.width, total, sx, t.rtl)
     }
@@ -103,7 +103,7 @@ impl EditorState {
             return;
         }
         let total: Pixels = t.col_widths.iter().copied().sum();
-        let avail = bounds.size.width - px(TABLE_GUTTER);
+        let avail = bounds.size.width - px(TABLE_INSET);
         if total <= avail {
             if dbg {
                 eprintln!("wheel: fits total={total:?} avail={avail:?}");
@@ -202,7 +202,7 @@ impl EditorState {
         }
         let bounds = self.last_bounds.as_ref()?;
         let rel = point(
-            position.x - bounds.left() - px(TABLE_GUTTER),
+            position.x - bounds.left() - px(TABLE_INSET),
             position.y - bounds.top(),
         );
         let mut row = self.wrapped.len() - 1;
@@ -1055,9 +1055,16 @@ pub(crate) fn table_column_widths(
 
 /// Horizontal inset (px) of a table cell's text from its column's left edge.
 pub(crate) const TABLE_CELL_PAD: f32 = 10.;
-/// Left indent for tables, so per-row delete "−" handles sit in a gutter beside the
-/// grid instead of over the first cell (issue #16).
+/// The gap reserved above a table's header (for the column handles) and below its last
+/// row (for the add-row strip). Upstream also indented every table by it, so the row
+/// handles sat in a gutter beside the grid instead of over the first cell (issue #16).
 pub(crate) const TABLE_GUTTER: f32 = 22.;
+/// ksic patch (M66-002): the table's inset from the note column's leading edge. Zero: a
+/// table starts on the text column like every other block, and its row handle, centred
+/// on the leading border as before, reaches half its width into the host's side padding
+/// (window-level listeners take presses there; see `EditorElement::paint`). Upstream:
+/// `TABLE_GUTTER`.
+pub(crate) const TABLE_INSET: f32 = 0.;
 
 /// The font a table cell is rendered with — bold in the header row.
 fn cell_font(font: &Font, is_header: bool) -> Font {
@@ -1123,11 +1130,10 @@ pub(crate) struct TableThumb {
 /// The table content's LEFT x, given the note column's `origin`/`width`, the
 /// table's `total` width and its already-clamped horizontal scroll `sx`.
 ///
-/// LTR sits `TABLE_GUTTER` in from the left edge (the row handles live in that
-/// gutter) and scrolls leftward. An RTL table mirrors it (#66): the grid hugs
-/// the RIGHT edge with the gutter on the other side — the reader's
-/// `.mr(22).ml_auto()` — and its scroll reveals content to the left. Either
-/// way the visible band is `TABLE_GUTTER` narrower than the note column, so
+/// LTR sits `TABLE_INSET` in from the left edge and scrolls leftward. An RTL
+/// table mirrors it (#66): the grid hugs the RIGHT edge with the inset on the
+/// other side, and its scroll reveals content to the left. Either way the
+/// visible band is `TABLE_INSET` narrower than the note column, so
 /// [`EditorState::table_sx`]'s clamp is direction-agnostic.
 ///
 /// The single source for every x on a table: paint, hit-tests, the caret,
@@ -1141,21 +1147,46 @@ pub(crate) fn table_left_x(
     rtl: bool,
 ) -> Pixels {
     if rtl {
-        origin + width - px(TABLE_GUTTER) - total + sx
+        origin + width - px(TABLE_INSET) - total + sx
     } else {
-        origin + px(TABLE_GUTTER) - sx
+        origin + px(TABLE_INSET) - sx
     }
 }
 
-/// The x band a table is visible in: the note column less its gutter, on the
-/// side [`table_left_x`] put the gutter. Clamps the scroll thumb's track and a
-/// wide table's selection highlight.
+/// The x band a table is visible in: the note column less its inset, on the
+/// side [`table_left_x`] put it. Clamps the scroll thumb's track, a wide
+/// table's selection highlight and (ksic patch) its handles and outlines.
 pub(crate) fn table_visible_band(origin: Pixels, width: Pixels, rtl: bool) -> (Pixels, Pixels) {
     if rtl {
-        (origin, origin + width - px(TABLE_GUTTER))
+        (origin, origin + width - px(TABLE_INSET))
     } else {
-        (origin + px(TABLE_GUTTER), origin + width)
+        (origin + px(TABLE_INSET), origin + width)
     }
+}
+
+/// ksic patch (M66-002): where a table's row handle is centred, given its content
+/// `left`, its `width` and the visible band: on the leading border (the right one on
+/// an RTL table), held inside the band so a scrolled wide table keeps it on screen
+/// instead of carrying it over whatever sits beside the note.
+pub(crate) fn row_handle_x(
+    left: Pixels,
+    width: Pixels,
+    band: (Pixels, Pixels),
+    rtl: bool,
+) -> Pixels {
+    if rtl {
+        (left + width).min(band.1)
+    } else {
+        left.max(band.0)
+    }
+}
+
+/// ksic patch (M66-002): the part `[x, x + w)` of a span that lies inside `band`, or
+/// `None` when none of it does. Outlines and column handles are drawn only there.
+pub(crate) fn clip_to_band(x: Pixels, w: Pixels, band: (Pixels, Pixels)) -> Option<(Pixels, Pixels)> {
+    let a = x.max(band.0);
+    let b = (x + w).min(band.1);
+    (b > a).then_some((a, b - a))
 }
 
 /// The header row of the table that `t` (the grid row at line `row`) belongs
@@ -1439,7 +1470,8 @@ pub(crate) fn paint_table_row(
 pub(crate) fn paint_table_outline(bounds: Bounds<Pixels>, accent: Hsla, window: &mut Window) {
     window.paint_quad(PaintQuad {
         bounds,
-        corner_radii: Corners::all(px(2.)),
+        // ksic patch (M66-002): square (upstream: 2px).
+        corner_radii: Corners::default(),
         background: hsla(0., 0., 0., 0.).into(),
         border_widths: Edges::all(px(1.5)),
         border_color: accent,
@@ -1457,7 +1489,8 @@ pub(crate) fn paint_table_pill(
     window: &mut Window,
 ) {
     let pill = a.plus.union(&a.minus);
-    window.paint_quad(fill(pill, a.accent).corner_radii(Corners::all(px(6.))));
+    // ksic patch (M66-002): a square handle, no capsule (upstream: 6px).
+    window.paint_quad(fill(pill, a.accent));
     let white = hsla(0., 0., 1., 1.);
     let arm = px(4.);
     let th = px(1.5);

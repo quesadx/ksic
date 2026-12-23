@@ -250,6 +250,32 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/plus.svg"
             ))));
         }
+        // The Live editor's selection menu (M66-002): its format bar's icons.
+        if path == "icons/bold.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/bold.svg"
+            ))));
+        }
+        if path == "icons/italic.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/italic.svg"
+            ))));
+        }
+        if path == "icons/underline.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/underline.svg"
+            ))));
+        }
+        if path == "icons/strikethrough.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/strikethrough.svg"
+            ))));
+        }
+        if path == "icons/code.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/code.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.
